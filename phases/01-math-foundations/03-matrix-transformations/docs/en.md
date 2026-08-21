@@ -18,13 +18,19 @@
 
 You read about PCA and see "find the eigenvectors of the covariance matrix." You read about model stability and see "check if all eigenvalues have magnitude less than 1." You read about data augmentation and see "apply a random rotation." None of this makes sense until you understand what matrices do to space geometrically.
 
-Matrices are not just grids of numbers. They are spatial machines. A rotation matrix spins points. A scaling matrix stretches them. A shearing matrix tilts them. Every transformation a neural network applies to data is one of these operations or a composition of them. This lesson makes those operations concrete.
+Matrices are not just grids of numbers. They are spatial machines. A rotation matrix spins points. A scaling matrix stretches them. A shearing matrix tilts them. A neural-network linear layer uses the same matrix action, usually followed by a bias and a nonlinear activation. This lesson makes the linear part concrete without pretending that the whole network is one linear transformation.
 
 ## The Concept
 
 ### Transformations as matrices
 
 Every linear transformation in 2D can be written as a 2x2 matrix. The matrix tells you exactly where the basis vectors [1, 0] and [0, 1] end up. Everything else follows.
+
+Why do two transformed basis vectors determine every transformed point? Any vector `[x, y]` is `x * [1, 0] + y * [0, 1]`. Linearity preserves that combination, so
+
+`M @ [x, y] = x * (M @ [1, 0]) + y * (M @ [0, 1])`.
+
+Those two images are exactly the columns of `M`. A linear transformation must also keep the origin fixed; translations require an added bias or homogeneous coordinates and therefore are not represented by a 2x2 matrix alone.
 
 ```mermaid
 graph LR
@@ -64,9 +70,9 @@ graph LR
     B --> R --> Bp
 ```
 
-In 3D, you rotate around an axis. Each axis has its own rotation matrix:
+In 3D, you rotate around an axis. Using the right-hand rule and column vectors, each coordinate axis has its own rotation matrix:
 
-```
+```text
 Rz(theta) = | cos  -sin  0 |     Rotate around z-axis
             | sin   cos  0 |     (x-y plane spins, z stays)
             |  0     0   1 |
@@ -126,6 +132,8 @@ Shear matrices:
 - `Shx = [[1, k], [0, 1]]` shifts x by k * y
 - `Shy = [[1, 0], [k, 1]]` shifts y by k * x
 
+Each one-axis shear has determinant 1 and preserves area. Applying both formulas at once as `[[1, kx], [ky, 1]]` is a more general transformation with determinant `1 - kx * ky`; it need not preserve area.
+
 ### Reflection
 
 Reflection mirrors points across an axis or line.
@@ -174,9 +182,11 @@ Different results. Matrix multiplication is not commutative.
 
 ### Eigenvalues and eigenvectors
 
-Most vectors change direction when a matrix hits them. Eigenvectors are special: the matrix only scales them, never rotates them. The scaling factor is the eigenvalue.
+The previous transformations suggest a new question: **does a given matrix have any directions that it does not turn away from their own line?** Those directions belong to the matrix itself; they are not arbitrary perpendicular axes produced by Gram-Schmidt.
 
-```
+Most vectors change direction when a matrix hits them. A nonzero eigenvector is special: its output stays on the same line as its input. The matrix scales it by an eigenvalue. A positive eigenvalue preserves its direction, a negative one reverses it, and zero collapses it to the origin.
+
+```text
 A @ v = lambda * v
 
 v is the eigenvector (direction that survives)
@@ -192,44 +202,48 @@ Eigenvector [1, -1] with eigenvalue 1:
   A @ [1,-1] = [1, -1] = 1 * [1, -1]  (same direction, unchanged)
 ```
 
-The matrix stretches space by 3x along [1, 1] and keeps [1, -1] unchanged. Every other direction is a mix of these two.
+The matrix stretches space by 3x along [1, 1] and keeps [1, -1] unchanged. Because these two eigenvectors are independent and span the plane, every other vector is a combination of them. The matrix scales the two components separately, which usually changes the combined vector's direction.
+
+To find an eigenvalue, rewrite `A @ v = lambda * v` as `(A - lambda * I) @ v = 0`. We want a **nonzero** solution `v`, so `A - lambda * I` must be singular. That is why eigenvalues satisfy `det(A - lambda * I) = 0`, the characteristic equation.
 
 ### Eigendecomposition
 
 If a matrix has n linearly independent eigenvectors, it can be decomposed:
 
-```
+```text
 A = V @ D @ V^(-1)
 
 V = matrix whose columns are eigenvectors
 D = diagonal matrix of eigenvalues
 V^(-1) = inverse of V
 
-This says: rotate into eigenvector coordinates, scale along each axis, rotate back.
+This says: use `V^(-1)` to express the input in eigenvector coordinates, use `D` to scale each eigenvector component, then use `V` to return to the original coordinates.
 ```
+
+Calling those coordinate changes "rotations" is only correct when `V` is orthogonal, as it can be for real symmetric matrices. For a general diagonalizable matrix, `V` may shear and scale coordinates too. Some matrices do not have enough independent eigenvectors to form `V`, so they cannot be diagonalized this way; some real matrices also have complex eigenvalues and eigenvectors.
 
 ### Why eigenvalues matter
 
-**PCA.** The eigenvectors of the covariance matrix are the principal components. The eigenvalues tell you how much variance each component captures. Sort by eigenvalue, keep the top k, and you have dimensionality reduction.
+**PCA.** The covariance matrix is symmetric and positive semidefinite, so it has an orthonormal eigenbasis and nonnegative eigenvalues. Its eigenvectors give the principal directions; each eigenvalue gives the variance along its eigenvector. Sort the eigenvector-eigenvalue pairs by eigenvalue, keep the top k directions, and project the data onto them for dimensionality reduction.
 
-**Stability.** In recurrent networks and dynamical systems, eigenvalues with magnitude > 1 cause outputs to explode. Magnitude < 1 causes them to vanish. This is the vanishing/exploding gradient problem stated in one sentence.
+**Stability.** Repeatedly applying the same linear transformation gives `A^t`. Its long-run behavior is governed by eigenvalues when `A` is diagonalizable: components associated with magnitude greater than 1 grow, while those below 1 shrink. RNN gradients are more complicated because activations and changing Jacobians intervene; singular values and products of Jacobians are the more direct tools for diagnosing exploding or vanishing gradients.
 
-**Spectral methods.** Graph neural networks use eigenvalues of the adjacency matrix. Spectral clustering uses eigenvalues of the Laplacian. The eigenvectors reveal the structure of the graph.
+**Spectral methods.** Spectral clustering uses eigenvectors associated with selected eigenvalues of a graph Laplacian to embed nodes before clustering. Some graph neural networks are derived from spectral filters of the Laplacian, although many production GNNs operate through message passing without explicitly computing an eigendecomposition.
 
 ### Determinant as volume scaling factor
 
-The determinant of a transformation matrix tells you how much it scales area (2D) or volume (3D).
+The absolute determinant tells you how much a square transformation matrix scales area (2D) or volume (3D). The sign additionally records orientation: a negative value means the transformation flips handedness.
 
-```
+```text
 det = 1:   area preserved (rotation)
 det = 2:   area doubled
 det = 0:   space crushed to lower dimension (singular)
 det = -1:  area preserved but orientation flipped (reflection)
 
-| det(Rotation) | = 1        (always)
-| det(Scale sx, sy) | = sx * sy
-| det(Shear) | = 1           (area preserved)
-| det(Reflection) | = -1     (orientation flipped)
+det(Rotation) = 1            (for the rotation matrices shown here)
+det(Scale sx, sy) = sx * sy
+det(one-axis Shear) = 1      (area preserved)
+det(Reflection) = -1         (orientation flipped)
 ```
 
 ```figure
@@ -250,7 +264,7 @@ def rotation_2d(theta):
 def scaling_2d(sx, sy):
     return [[sx, 0], [0, sy]]
 
-def shearing_2d(kx, ky):
+def shearing_2d(kx=0, ky=0):
     return [[1, kx], [ky, 1]]
 
 def reflection_x():
@@ -309,7 +323,7 @@ print(f"Same? {result1 == result2}")
 
 ### Step 3: Eigenvalues from scratch (2x2)
 
-For a 2x2 matrix `[[a, b], [c, d]]`, eigenvalues solve the characteristic equation: `lambda^2 - (a+d)*lambda + (ad - bc) = 0`.
+For a 2x2 matrix `[[a, b], [c, d]]`, expanding `det(A - lambda * I) = 0` gives the characteristic equation `lambda^2 - (a+d)*lambda + (ad - bc) = 0`. Its two roots may be repeated or complex.
 
 ```python
 def eigenvalues_2x2(matrix):
@@ -328,15 +342,17 @@ def eigenvalues_2x2(matrix):
 def eigenvector_2x2(matrix, eigenvalue):
     a, b = matrix[0]
     c, d = matrix[1]
-    if abs(b) > 1e-10:
-        v = [b, eigenvalue - a]
-    elif abs(c) > 1e-10:
-        v = [eigenvalue - d, c]
-    else:
-        if abs(a - eigenvalue) < 1e-10:
-            v = [1, 0]
-        else:
-            v = [0, 1]
+    if isinstance(eigenvalue, complex) and abs(eigenvalue.imag) > 1e-10:
+        raise ValueError("This real-vector helper does not handle complex eigenvectors")
+    eigenvalue = float(eigenvalue.real if isinstance(eigenvalue, complex) else eigenvalue)
+
+    # A vector perpendicular to a nonzero row of A - lambda*I lies in its null space.
+    rows = [[a - eigenvalue, b], [c, d - eigenvalue]]
+    row = max(rows, key=lambda r: r[0] ** 2 + r[1] ** 2)
+    if row[0] ** 2 + row[1] ** 2 < 1e-20:
+        # A - lambda*I is the zero matrix: every nonzero vector is an eigenvector.
+        return [1.0, 0.0]
+    v = [-row[1], row[0]]
     mag = (v[0] ** 2 + v[1] ** 2) ** 0.5
     return [v[0] / mag, v[1] / mag]
 
@@ -433,7 +449,7 @@ print(f"Rotate 90 around x: {np.round(rotated_x, 4)}")
 
 ## Ship It
 
-This lesson builds the geometric foundation for PCA (Phase 2) and neural network weight analysis. The eigenvalue/eigenvector code built here is the same algorithm that powers dimensionality reduction, spectral clustering, and stability analysis in production ML systems.
+This lesson builds the geometric foundation for PCA (Phase 2) and neural network weight analysis. The small 2x2 implementation exposes the defining equation; production systems use more stable numerical algorithms specialized for matrix structure and size.
 
 ## Exercises
 
@@ -449,13 +465,13 @@ This lesson builds the geometric foundation for PCA (Phase 2) and neural network
 |------|----------------|----------------------|
 | Rotation matrix | "Spins things" | An orthogonal matrix that moves points along circular arcs while preserving distances and angles. Determinant is always 1. |
 | Scaling matrix | "Makes things bigger" | A diagonal matrix that stretches or compresses independently along each axis. Determinant is the product of scale factors. |
-| Shearing matrix | "Slants things" | A matrix that shifts one coordinate proportionally to another, turning rectangles into parallelograms. Determinant is 1. |
-| Reflection | "Mirrors things" | A matrix that flips space across an axis or plane. Determinant is -1. |
+| Shearing matrix | "Slants things" | A one-axis shear shifts one coordinate proportionally to another, turns rectangles into parallelograms, and has determinant 1. |
+| Reflection | "Mirrors things" | In 2D, reflection across a line flips the perpendicular direction while preserving lengths and has determinant -1. |
 | Composition | "Do two things" | Multiplying transformation matrices to chain operations. Order matters: B @ A means apply A first, then B. |
-| Eigenvector | "Special direction" | A direction that the matrix only scales, never rotates. The transformation's fingerprint. |
-| Eigenvalue | "How much it stretches" | The scalar factor by which the matrix scales its eigenvector. Can be negative (flip) or complex (rotation). |
-| Eigendecomposition | "Break the matrix apart" | Writing a matrix as V @ D @ V^(-1), separating it into its fundamental scaling directions and magnitudes. |
-| Determinant | "A single number from a matrix" | The factor by which the transformation scales area (2D) or volume (3D). Zero means the transformation is irreversible. |
+| Eigenvector | "Special direction" | A nonzero vector whose image remains on the same line: `A @ v = lambda * v`. |
+| Eigenvalue | "How much it stretches" | The scalar factor paired with an eigenvector. A negative value reverses direction, zero collapses it, and complex values require extending beyond real geometric directions. |
+| Eigendecomposition | "Break the matrix apart" | For a matrix with enough independent eigenvectors, writing `A = V @ D @ V^(-1)` to expose its independent eigen-directions and scale factors. |
+| Determinant | "A single number from a matrix" | Its absolute value is the area/volume scale factor; its sign records orientation. Zero means the transformation is singular and has no inverse. |
 | Characteristic equation | "Where eigenvalues come from" | det(A - lambda * I) = 0. The polynomial whose roots are the eigenvalues. |
 
 ## Further Reading

@@ -3,7 +3,7 @@
 > Sampling is how AI explores the space of possibilities.
 
 **Type:** Build
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lessons 06-07 (Probability, Bayes' Theorem)
 **Time:** ~120 minutes
 
@@ -22,7 +22,7 @@ If it always picks the highest-probability token, every response is identical. D
 
 Sampling is not limited to text generation. Reinforcement learning estimates policy gradients by sampling trajectories. VAEs learn latent representations by sampling from learned distributions and backpropagating through the randomness. Diffusion models generate images by sampling noise and iteratively denoising. Monte Carlo methods estimate integrals that have no closed-form solution. MCMC algorithms explore high-dimensional posterior distributions that are impossible to enumerate.
 
-Every generative AI system is a sampling system. The sampling strategy determines the quality, diversity, and controllability of the output. This lesson builds every major sampling method from scratch, starting from uniform random numbers and ending with the techniques that power modern LLMs and generative models.
+Many generative AI systems use sampling, although some can also decode deterministically. The sampling strategy influences quality, diversity, and controllability. This lesson builds several foundational sampling methods from scratch, starting from pseudorandom uniform numbers and ending with techniques used in modern language and generative models.
 
 ## The Concept
 
@@ -32,19 +32,21 @@ Sampling appears in four fundamental roles across AI and machine learning:
 
 **Generation.** Language models, diffusion models, and GANs all produce output by sampling. The sampling algorithm directly controls creativity, coherence, and diversity. Temperature, top-k, and nucleus sampling are the knobs that engineers turn daily.
 
-**Training.** Stochastic gradient descent samples mini-batches. Dropout samples neurons to deactivate. Data augmentation samples random transformations. Importance sampling reweights samples to reduce gradient variance in reinforcement learning (PPO, TRPO).
+**Training.** Stochastic gradient descent samples mini-batches. Dropout samples units to deactivate. Data augmentation samples random transformations. Likelihood ratios related to importance sampling let reinforcement-learning objectives reuse trajectories from an earlier policy, although poorly behaved weights can increase variance.
 
 **Estimation.** Many quantities in ML have no closed-form solution. The expected loss over a data distribution, the partition function of an energy-based model, the evidence in Bayesian inference. Monte Carlo estimation approximates all of these by averaging over samples.
 
 **Exploration.** MCMC algorithms explore posterior distributions in Bayesian inference. Evolutionary strategies sample parameter perturbations. Thompson sampling balances exploration and exploitation in bandits.
 
-The core challenge: you can only sample directly from simple distributions (uniform, normal). For everything else, you need a method to convert simple samples into samples from your target distribution.
+The core challenge is that software first produces pseudorandom bits, usually exposed as uniform values. Library routines for normal and other familiar distributions already transform those bits internally. For a new target distribution, you need an appropriate transformation, accept/reject rule, weighting scheme, or Markov chain.
 
 ### Uniform Random Sampling
 
-Every sampling method starts here. A uniform random number generator produces values in [0, 1) where every sub-interval of equal length has equal probability.
+Every sampling method starts here. In code, `random.random()` is a **pseudorandom number generator (PRNG)**: a deterministic algorithm expands a seed into a sequence that behaves statistically like independent uniform draws. The seed makes a run reproducible; it does not make the sequence truly random or suitable for cryptography. A distribution sampler then transforms those uniform bits into values with the desired distribution.
 
-```
+A uniform random variable on [0, 1) gives every interval of the same width the same probability:
+
+```text
 U ~ Uniform(0, 1)
 
 P(a <= U <= b) = b - a    for 0 <= a <= b <= 1
@@ -56,13 +58,13 @@ Properties:
 
 To sample uniformly from a discrete set of n items, generate U and return floor(n * U). To sample from a continuous range [a, b], compute a + (b - a) * U.
 
-The key insight: a single uniform random number contains exactly the right amount of randomness to produce one sample from any distribution. The trick is finding the right transformation.
+In mathematical idealization, one continuous uniform draw can be transformed into one draw from any one-dimensional distribution through its quantile function. Real PRNGs have finite precision, and multivariate or algorithmic samplers commonly consume several uniform draws.
 
 ### Inverse CDF Method (Inverse Transform Sampling)
 
 The cumulative distribution function (CDF) maps values to probabilities:
 
-```
+```text
 F(x) = P(X <= x)
 
 Properties:
@@ -72,20 +74,26 @@ Properties:
   F maps the real line to [0, 1]
 ```
 
-The inverse CDF maps probabilities back to values. If U ~ Uniform(0, 1), then X = F_inverse(U) follows the target distribution.
+The inverse here is the **quantile function**, defined even when the CDF has flat regions or jumps:
 
+```text
+F_inverse(u) = inf {x : F(x) >= u}
 ```
+
+If `U ~ Uniform(0, 1)`, then `X = F_inverse(U)` follows the target distribution. An ordinary algebraic inverse is enough only when `F` is strictly increasing. For discrete distributions, the generalized inverse selects the first value whose cumulative probability reaches `u`.
+
+```text
 Algorithm:
   1. Generate u ~ Uniform(0, 1)
   2. Return F_inverse(u)
 
-Why it works:
-  P(X <= x) = P(F_inverse(U) <= x) = P(U <= F(x)) = F(x)
+Why it works (using the generalized inverse):
+  P(X <= x) = P(U <= F(x)) = F(x)
 ```
 
 **Exponential distribution example:**
 
-```
+```text
 PDF: f(x) = lambda * exp(-lambda * x),   x >= 0
 CDF: F(x) = 1 - exp(-lambda * x)
 
@@ -94,20 +102,20 @@ Solve F(x) = u for x:
   exp(-lambda * x) = 1 - u
   x = -ln(1 - u) / lambda
 
-Since (1 - U) and U have the same distribution:
+Since (1 - U) and U have the same distribution (and endpoints have probability zero):
   x = -ln(u) / lambda
 ```
 
-This works perfectly when you can write down F_inverse in closed form. For the normal distribution, there is no closed-form inverse CDF, so we use other methods (Box-Muller, or numerical approximation).
+This is exact in ideal arithmetic when the quantile can be computed. In code, avoid taking `log(0)`; `-log1p(-u) / lambda` is stable for `u` in `[0, 1)`. The normal distribution has no elementary closed-form quantile, so implementations use numerical approximation or a different transform such as Box-Muller.
 
 **Discrete version:** For discrete distributions, build the CDF as a cumulative sum, generate U, and find the first index where the cumulative sum exceeds U. This is how `sample_categorical` works in Lesson 06.
 
 ### Rejection Sampling
 
-When you cannot invert the CDF but can evaluate the target PDF up to a constant, rejection sampling works.
+When you cannot invert the CDF but can evaluate the target density, rejection sampling may work. A **proposal** `q` must be easy to sample, must be positive everywhere the target is positive, and its scaled curve `M q(x)` must cover the entire target curve. That scaled curve is the **envelope**.
 
-```
-Target distribution: p(x)  (can evaluate, possibly unnormalized)
+```text
+Target distribution: p(x)  (normalized here)
 Proposal distribution: q(x)  (can sample from)
 Bound: M such that p(x) <= M * q(x) for all x
 
@@ -120,17 +128,19 @@ Algorithm:
 Acceptance rate = 1/M
 ```
 
-The tighter the bound M, the higher the acceptance rate. In low dimensions (1-3), rejection sampling works well. In high dimensions, the acceptance rate drops exponentially because most of the proposal volume gets rejected. This is the curse of dimensionality for rejection sampling.
+The `1/M` acceptance rate assumes both `p` and `q` are normalized. If only an unnormalized target `p_tilde(x) = Z p(x)` is known and `p_tilde(x) <= M q(x)`, the same algorithm is valid but the average acceptance rate is `Z/M`. In either form the normalizing constant can be absorbed into a valid envelope bound.
 
-**Example: sampling from a truncated normal.** Use a uniform proposal over the truncated range. The envelope M is the maximum of the normal PDF in that range.
+The tighter the envelope, the higher the acceptance rate. Rejection sampling can work in any dimension, but poorly matched generic proposals often become inefficient rapidly as dimension grows.
+
+**Example: sampling from a truncated normal.** On a finite interval `[a,b]`, use a uniform proposal `q(x)=1/(b-a)`. For a normalized target, a valid constant is `M = max_x p(x)/q(x) = (b-a) max_x p(x)`, not merely the maximum target density.
 
 **Example: sampling from a semicircle.** Propose uniformly in the bounding rectangle. Accept if the point falls inside the semicircle. This is how Monte Carlo computes pi: the acceptance rate equals the area ratio pi/4.
 
 ### Importance Sampling
 
-Sometimes you do not need samples from the target distribution p(x). You need to estimate an expectation under p(x), and you have samples from a different distribution q(x).
+Sometimes you do not need direct samples from the target distribution `p(x)`. You need an expectation under `p`, but can sample only from a proposal `q`. Importance sampling corrects that mismatch with a likelihood ratio. It requires **support coverage**: whenever `p(x)f(x)` can contribute, `q(x)` must be positive. Otherwise some target regions can never be observed and the estimator is biased or undefined.
 
-```
+```text
 Goal: estimate E_p[f(x)] = integral of f(x) * p(x) dx
 
 Rewrite:
@@ -143,33 +153,37 @@ Estimator:
   E_p[f(x)] ~ (1/N) * sum(f(x_i) * w(x_i))    where x_i ~ q(x)
 ```
 
-This is critical in reinforcement learning. In PPO (Proximal Policy Optimization), you collect trajectories under an old policy pi_old but want to optimize a new policy pi_new. The importance weight is pi_new(a|s) / pi_old(a|s). PPO clips these weights to prevent the new policy from diverging too far from the old one.
+Related likelihood ratios appear in reinforcement learning. In PPO, trajectories come from an old policy while the surrogate objective evaluates a new policy; the per-action ratio is `pi_new(a|s) / pi_old(a|s)`. PPO clips the surrogate ratio to limit overly large policy updates. This is related to importance weighting, but clipping intentionally changes the objective and introduces bias; it is not ordinary unbiased importance sampling.
 
-The variance of the importance sampling estimator depends on how similar q is to p. If q is very different from p, a few samples get enormous weights and dominate the estimate. Self-normalized importance sampling divides by the sum of weights to reduce this problem:
+The variance depends on whether `q` covers the important regions of `|f(x)|p(x)`. A proposal can look broadly similar to `p` yet still have tails that are too light, producing rare enormous weights and even infinite variance. Effective sample size is often diagnosed by `(sum w_i)^2 / sum(w_i^2)`.
 
-```
+If `p` is known only up to a constant, self-normalized importance sampling divides by the sum of weights:
+
+```text
 E_p[f(x)] ~ sum(w_i * f(x_i)) / sum(w_i)
 ```
 
+This self-normalized estimator is generally biased at finite `N`, though consistent under suitable conditions. It stabilizes an unknown scale; it does not guarantee low variance.
+
 ### Monte Carlo Estimation
 
-Monte Carlo estimation approximates integrals by averaging random samples. The law of large numbers guarantees convergence.
+Monte Carlo estimation approximates integrals by averaging random samples. The law of large numbers gives convergence when the required expectation exists; the familiar uncertainty formula additionally needs finite variance and independent samples.
 
-```
+```text
 Goal: estimate I = integral of g(x) dx over domain D
 
 Method:
   1. Sample x_1, ..., x_N uniformly from D
   2. I ~ (Volume of D / N) * sum(g(x_i))
 
-Error: O(1 / sqrt(N))   regardless of dimension
+Standard error: approximately s / sqrt(N) for independent samples
 ```
 
-The error rate is dimension-independent. This is why Monte Carlo methods dominate in high dimensions where grid-based integration is impossible.
+The `1/sqrt(N)` rate does not explicitly contain dimension, but the variance `s^2` can grow badly with dimension or a poor sampling distribution. This rate is why Monte Carlo often remains practical where grid-based integration grows exponentially.
 
 **Estimating pi:**
 
-```
+```text
 Sample (x, y) uniformly from [-1, 1] x [-1, 1]
 Count how many fall inside the unit circle: x^2 + y^2 <= 1
 pi ~ 4 * (count inside) / (total count)
@@ -177,28 +191,31 @@ pi ~ 4 * (count inside) / (total count)
 
 **Estimating expectations:**
 
-```
+```text
 E[f(X)] ~ (1/N) * sum(f(x_i))    where x_i ~ p(x)
 
 The sample mean converges to the true expectation.
 Variance of the estimator = Var(f(X)) / N
 ```
 
+An estimate should include uncertainty, not just a point value. With independent samples, estimate the standard error as `sample_std(f(x_i)) / sqrt(N)`; an approximate 95% interval is the estimate plus or minus `1.96` standard errors when a normal approximation is reasonable. MCMC samples are correlated, so replace `N` with an **effective sample size** smaller than the number of stored states.
+
 ### Markov Chain Monte Carlo (MCMC): Metropolis-Hastings
 
-MCMC constructs a Markov chain whose stationary distribution is the target distribution p(x). After enough steps, samples from the chain are (approximately) samples from p(x).
+MCMC constructs a **Markov chain**, a sequence in which the next-state distribution depends on the current state rather than the entire history. A distribution is **stationary** when one transition leaves it unchanged. MCMC designs the transition so the target `p(x)` is stationary; convergence also needs conditions such as irreducibility and aperiodicity. After the chain has approached stationarity, its correlated states can approximate expectations under `p`.
 
-```
+```text
 Target: p(x)  (known up to a normalizing constant)
 Proposal: q(x'|x)  (how to propose the next state given the current state)
 
 Metropolis-Hastings algorithm:
   1. Start at some x_0
-  2. For t = 1, 2, ..., T:
+  2. For t = 0, 1, ..., T-1:
      a. Propose x' ~ q(x'|x_t)
      b. Compute acceptance ratio:
-        alpha = [p(x') * q(x_t|x')] / [p(x_t) * q(x'|x_t)]
-     c. Accept with probability min(1, alpha):
+        r = [p(x') * q(x_t|x')] / [p(x_t) * q(x'|x_t)]
+        alpha = min(1, r)
+     c. Accept with probability alpha:
         - If u < alpha (u ~ Uniform(0,1)): x_{t+1} = x'
         - Otherwise: x_{t+1} = x_t
   3. Discard first B samples (burn-in)
@@ -207,19 +224,21 @@ Metropolis-Hastings algorithm:
 
 For symmetric proposals (q(x'|x) = q(x|x')), the ratio simplifies to p(x')/p(x). This is the original Metropolis algorithm.
 
-**Why it works.** The acceptance rule ensures detailed balance: the probability of being at x and moving to x' equals the probability of being at x' and moving to x. Detailed balance implies that p(x) is the stationary distribution of the chain.
+**Why it works.** The acceptance rule ensures detailed balance with respect to `p`: stationary probability flow from `x` to `x'` matches the reverse flow. Detailed balance is sufficient for `p` to be stationary. The unknown normalizing constant cancels from the ratio, which is why an unnormalized target is enough.
+
+**Mixing** describes how quickly the chain forgets its starting point and explores all important regions. A chain can have the correct stationary distribution yet mix so slowly that a finite run misses a mode. **Burn-in** removes early states influenced by initialization; it does not repair poor mixing, and there is no universal burn-in length.
 
 **Practical considerations:**
-- Burn-in: discard early samples before the chain reaches equilibrium
-- Thinning: keep every k-th sample to reduce autocorrelation
+- Burn-in: use diagnostics and multiple chains to assess whether initialization still matters
+- Thinning: usually does not improve information per computation; retain correlated draws and report effective sample size unless storage is the constraint
 - Proposal scale: too small and the chain moves slowly (high acceptance, slow exploration); too large and most proposals are rejected (low acceptance, stuck in place)
-- The optimal acceptance rate for a Gaussian proposal in high dimensions is approximately 0.234
+- The often-quoted `0.234` optimum applies asymptotically to particular high-dimensional random-walk Metropolis targets and proposals; it is not a universal target rate
 
 ### Gibbs Sampling
 
 Gibbs sampling is a special case of MCMC for multivariate distributions. Instead of proposing a move in all dimensions at once, it updates one variable at a time from its conditional distribution.
 
-```
+```text
 Target: p(x_1, x_2, ..., x_d)
 
 Algorithm:
@@ -230,24 +249,24 @@ Algorithm:
     Sample x_d^{t+1} ~ p(x_d | x_1^{t+1}, x_2^{t+1}, ..., x_{d-1}^{t+1})
 ```
 
-Gibbs sampling requires that you can sample from each conditional distribution p(x_i | x_{-i}). This is straightforward for many models:
-- Bayesian networks: conditionals follow from the graph structure
-- Gaussian mixtures: conditionals are Gaussian
+Here `x_{-i}` means every variable except `x_i`. Gibbs sampling requires the **full conditional** `p(x_i | x_{-i})` to be available and directly sampleable. This is tractable for some conjugate Bayesian models and for particular latent-variable models, but not automatically for every Bayesian network or Gaussian mixture:
+- Conjugate Bayesian models: chosen priors and likelihoods yield familiar full conditionals
+- Gaussian mixtures: common formulations alternate conditional assignments and component parameters
 - Ising models: each spin's conditional depends only on its neighbors
 
-The acceptance rate is always 1 (every proposal is accepted) because sampling from the exact conditional automatically satisfies detailed balance.
+There is no accept/reject step: an exact full-conditional draw is always used and preserves the joint target distribution. Systematic-scan Gibbs need not itself be reversible even though it preserves the target; random-scan Gibbs can satisfy detailed balance under standard conditions.
 
 **Limitation.** When variables are highly correlated, Gibbs sampling mixes slowly because updating one variable at a time cannot make large diagonal moves through the distribution.
 
 ### Temperature Sampling (Used in LLMs)
 
-Language models output logits z_1, ..., z_V for each token in the vocabulary. Softmax converts these to probabilities. Temperature rescales the logits before softmax:
+Language models output logits `z_1, ..., z_V`, unnormalized scores for the next token. Softmax converts the scores to probabilities. Temperature rescales the logits before softmax:
 
-```
+```text
 p_i = exp(z_i / T) / sum(exp(z_j / T))
 
-T = 1.0: standard softmax (original distribution)
-T -> 0:  argmax (deterministic, always picks highest logit)
+T = 1.0: standard softmax distribution
+T -> 0+: probability concentrates on the highest logit
 T -> inf: uniform (all tokens equally likely)
 T < 1.0: sharpens the distribution (more confident, less diverse)
 T > 1.0: flattens the distribution (less confident, more diverse)
@@ -255,12 +274,7 @@ T > 1.0: flattens the distribution (less confident, more diverse)
 
 **Why it works.** Dividing logits by T < 1 amplifies differences between logits. If z_1 = 2 and z_2 = 1, dividing by T = 0.5 gives z_1/T = 4 and z_2/T = 2, making the gap larger. After softmax, the highest-logit token gets a much larger share.
 
-**In practice:**
-- T = 0.0: greedy decoding, best for factual Q&A
-- T = 0.3-0.7: slightly creative, good for code generation
-- T = 0.7-1.0: balanced, good for general conversation
-- T = 1.0-1.5: creative writing, brainstorming
-- T > 1.5: increasingly random, rarely useful
+`T=0` cannot be used in the division; implementations treat it as a separate greedy argmax case. Useful values depend on the model, prompt, and product, so fixed ranges are heuristics rather than guarantees of factuality or creativity.
 
 Temperature does not change which tokens are possible. It changes the probability mass allocated to each token.
 
@@ -268,7 +282,7 @@ Temperature does not change which tokens are possible. It changes the probabilit
 
 Top-k sampling restricts the candidate set to the k tokens with the highest probabilities, then renormalizes and samples from that restricted set.
 
-```
+```text
 Algorithm:
   1. Compute softmax probabilities for all V tokens
   2. Sort tokens by probability (descending)
@@ -281,13 +295,13 @@ k = V:  no filtering (standard sampling)
 k = 40: typical setting, removes long tail of unlikely tokens
 ```
 
-Top-k prevents the model from selecting extremely unlikely tokens (typos, nonsense) that exist in the long tail of the vocabulary distribution. The problem: k is fixed regardless of context. When the model is confident (one token has 95% probability), k = 40 still allows 39 alternatives. When the model is uncertain (probability is spread across 1000 tokens), k = 40 cuts off plausible options.
+Top-k prevents selection outside the retained set, but low-probability tokens are not inherently typos or nonsense. Its limitation is that `k` is fixed regardless of context. When the model is confident, a large `k` retains many negligible alternatives; when probability is diffuse, a small `k` can remove plausible ones.
 
 ### Top-p (Nucleus) Sampling
 
 Top-p sampling dynamically adjusts the candidate set size. Instead of keeping a fixed number of tokens, it keeps the smallest set of tokens whose cumulative probability exceeds p.
 
-```
+```text
 Algorithm:
   1. Compute softmax probabilities for all V tokens
   2. Sort tokens by probability (descending)
@@ -300,20 +314,17 @@ p = 1.0:  no filtering
 p = 0.1:  very restrictive, nearly greedy
 ```
 
-When the model is confident, nucleus sampling keeps few tokens (maybe 2-3). When the model is uncertain, it keeps many (maybe 200). This adaptive behavior is why nucleus sampling generally produces better text than top-k.
+When the model is confident, nucleus sampling keeps few tokens; when probability is diffuse, it keeps more. This adaptive cutoff can be preferable to a fixed `k`, but neither method universally produces better text.
 
-**Common combinations:**
-- Temperature 0.7 + top-p 0.9: good general-purpose setting
-- Temperature 0.0 (greedy): best for deterministic tasks
-- Temperature 1.0 + top-k 50: Fan et al. (2018) original paper setting
+**Illustrative combinations:** temperature plus top-p can balance reshaping and truncation; greedy decoding gives repeatable next-token choices; top-k alone gives a fixed candidate count. Treat numeric settings as model-specific hyperparameters.
 
-Top-k and top-p can be combined. Apply top-k first, then top-p on the remaining set.
+**Order matters.** A typical decoding pipeline first applies repetition or token constraints to logits, divides the remaining logits by temperature, then applies top-k and/or top-p filtering, renormalizes, and samples. If top-k and top-p are both enabled, applying top-k before top-p makes top-p operate on the already truncated distribution. APIs can use different conventions, so inspect the implementation rather than assuming that order.
 
 ### Reparameterization Trick (Used in VAEs)
 
-Variational autoencoders (VAEs) learn by encoding inputs into a distribution in latent space, sampling from that distribution, and decoding the sample back. The problem: you cannot backpropagate through a sampling operation.
+Variational autoencoders (VAEs) encode an input as parameters of a latent distribution, draw a latent value, and decode it. The issue is not that all sampling forbids gradients: a naive random draw does not expose a deterministic path from the sampled value back to the distribution parameters, so ordinary pathwise backpropagation cannot use it.
 
-```
+```text
 Standard sampling (not differentiable):
   z ~ N(mu, sigma^2)
 
@@ -323,9 +334,9 @@ Standard sampling (not differentiable):
 
 The reparameterization trick separates the randomness from the parameters:
 
-```
+```text
 Reparameterized sampling:
-  epsilon ~ N(0, 1)          (fixed random noise, no parameters)
+  epsilon ~ N(0, 1)          (parameter-free random noise)
   z = mu + sigma * epsilon   (deterministic function of parameters)
 
   Now z is a deterministic, differentiable function of mu and sigma.
@@ -344,15 +355,15 @@ This works because N(mu, sigma^2) has the same distribution as mu + sigma * N(0,
 4. Decode z to reconstruct the input
 5. Backpropagate through steps 4, 3, 2, 1 (possible because step 3 is differentiable)
 
-Without the reparameterization trick, VAEs cannot be trained with standard backpropagation. This single insight made VAEs practical.
+This is the **pathwise gradient estimator**: for each sampled `epsilon`, autodiff differentiates the deterministic computation of `z`. Other gradient estimators, such as score-function estimators, can train stochastic models without this trick, but often have higher variance. VAEs with reparameterizable continuous latents use this approach efficiently.
 
 ### Gumbel-Softmax (Differentiable Categorical Sampling)
 
-The reparameterization trick works for continuous distributions (Gaussian). For discrete categorical distributions, we need a different approach. Gumbel-Softmax provides a differentiable approximation to categorical sampling.
+The simple location-scale reparameterization above works for a Gaussian. A hard categorical sample uses an `argmax`, whose output is piecewise constant and therefore unsuitable for ordinary pathwise gradients. Gumbel-Softmax replaces that hard choice with a differentiable relaxation.
 
 **The Gumbel-Max trick (non-differentiable):**
 
-```
+```text
 To sample from a categorical distribution with log-probabilities log(p_1), ..., log(p_k):
   1. Sample g_i ~ Gumbel(0, 1) for each category
      (g = -log(-log(u)), where u ~ Uniform(0, 1))
@@ -363,7 +374,7 @@ This produces exact categorical samples.
 
 **Gumbel-Softmax (differentiable approximation):**
 
-```
+```text
 Replace the hard argmax with a soft softmax:
   y_i = exp((log(p_i) + g_i) / tau) / sum(exp((log(p_j) + g_j) / tau))
 
@@ -373,7 +384,9 @@ tau (temperature) controls the approximation:
   tau = 1.0: soft approximation
 ```
 
-Gumbel-Softmax produces a continuous relaxation of a discrete sample. The output is a probability vector (soft one-hot) instead of a hard one-hot. Gradients flow through the softmax. During the forward pass in training, you can use the "straight-through" estimator: use the hard argmax for the forward pass but the soft Gumbel-Softmax gradients for the backward pass.
+Gumbel-Softmax produces a continuous relaxation of a discrete sample. The output is a soft vector on the probability simplex instead of a categorical one-hot value, so gradients flow through the softmax. At finite temperature it samples from the relaxed distribution, not the original categorical distribution. Lower temperature makes samples harder but can make gradients poorly conditioned.
+
+The optional **straight-through estimator** uses a hard one-hot value in the forward pass and substitutes the soft relaxation's gradient in the backward pass. That gradient is biased: it is useful engineering machinery, not the exact derivative of the hard computation.
 
 **Applications:**
 - Discrete latent variables in VAEs
@@ -385,7 +398,7 @@ Gumbel-Softmax produces a continuous relaxation of a discrete sample. The output
 
 Standard Monte Carlo sampling can leave gaps in the sample space by chance. Stratified sampling forces even coverage by dividing the space into strata and sampling from each.
 
-```
+```text
 Standard Monte Carlo:
   Sample N points uniformly from [0, 1]
   Some regions may have clusters, others gaps
@@ -396,31 +409,31 @@ Stratified sampling:
   x_i = (i + u_i) / N   where u_i ~ Uniform(0, 1),  i = 0, ..., N-1
 ```
 
-Stratified sampling always has lower or equal variance compared to standard Monte Carlo:
+For an integral estimated by proportional allocation across a fixed partition, with independent sampling inside every stratum, stratification has variance no greater than simple random sampling with the same total sample count:
 
-```
+```text
 Var(stratified) <= Var(standard Monte Carlo)
 
-The improvement is largest when f(x) varies smoothly.
-For piecewise-constant functions, stratified sampling is exact.
+The improvement is largest when values are similar within each stratum.
+If f is constant within every stratum and the stratum weights are known, one draw per stratum is exact.
 ```
 
 **Applications:**
-- Numerical integration (quasi-Monte Carlo)
+- Numerical integration (stratified Monte Carlo; quasi-Monte Carlo is a related but distinct deterministic low-discrepancy method)
 - Training data splits (ensuring class balance in each fold)
 - Importance sampling with stratification (combining both techniques)
 - NeRF (Neural Radiance Fields) uses stratified sampling along camera rays
 
 ### Connection to Diffusion Models
 
-Diffusion models generate images through a sampling process. The forward process adds Gaussian noise to an image over T steps until it becomes pure noise. The reverse process learns to denoise, recovering the original image step by step.
+Diffusion models can generate images through an iterative reverse process. During training, a known forward process corrupts data with Gaussian noise. At generation time, a learned model predicts information needed to move from noise toward data; it does not literally recover the particular original image that created the noise.
 
-```
+```text
 Forward process (known):
   x_t = sqrt(alpha_t) * x_{t-1} + sqrt(1 - alpha_t) * epsilon
   where epsilon ~ N(0, I)
 
-  After T steps: x_T ~ N(0, I)  (pure noise)
+  For a suitable long schedule: x_T is approximately N(0, I)
 
 Reverse process (learned):
   x_{t-1} = (1/sqrt(alpha_t)) * (x_t - (1 - alpha_t)/sqrt(1 - alpha_bar_t) * epsilon_theta(x_t, t)) + sigma_t * z
@@ -430,12 +443,14 @@ Reverse process (learned):
 ```
 
 The connection to the methods in this lesson:
-- Each denoising step uses the reparameterization trick (sample noise, apply deterministic transform)
-- The noise schedule {alpha_t} controls a form of temperature annealing
-- Training uses Monte Carlo estimation to approximate the ELBO (evidence lower bound)
-- Ancestral sampling in diffusion models is a Markov chain (each step depends only on the current state)
+- A stochastic reverse step can be written as parameter-free Gaussian noise plus a differentiable transform, the same algebraic pattern used in reparameterization
+- The noise schedule `{alpha_t}` sets signal-to-noise levels across timesteps; it is not the same knob as LLM softmax temperature
+- Training estimates expectations over sampled data, timesteps, and noise with Monte Carlo mini-batches; the precise objective may be expressed as a variational bound or a related denoising objective
+- DDPM ancestral sampling is a time-inhomogeneous Markov chain: each reverse transition depends on the current state and timestep
 
-The entire image generation process is iterative sampling: start from noise, and at each step, sample a slightly less noisy version conditioned on the learned denoising model.
+Not every diffusion sampler is stochastic. DDIM-style or ODE-based samplers can make the reverse trajectory deterministic after the initial noise is chosen.
+
+The generation process is iterative: start from noise and repeatedly produce a state with a higher predicted signal-to-noise ratio, using stochastic or deterministic reverse updates depending on the sampler.
 
 ```figure
 monte-carlo-pi
@@ -454,7 +469,7 @@ def sample_uniform(a, b):
 
 def sample_exponential_inverse_cdf(lam):
     u = random.random()
-    return -math.log(u) / lam
+    return -math.log1p(-u) / lam
 ```
 
 Generate 10,000 exponential samples and verify the mean is 1/lambda.
@@ -484,7 +499,7 @@ def importance_sampling_estimate(f, target_pdf, proposal_pdf, proposal_sample, n
     return total / n
 ```
 
-Estimate E[X^2] under a normal distribution using a uniform proposal. Compare to the known answer (mu^2 + sigma^2).
+Estimate `E[X^2]` under a standard normal target using a heavier-tailed normal proposal, so the proposal has support wherever the target does. Compare to the known answer `1`. A uniform proposal on a finite interval would miss the normal distribution's tails and would not satisfy the support requirement.
 
 ### Step 4: Monte Carlo estimation of pi
 
@@ -542,6 +557,10 @@ def softmax(logits):
     return [e / total for e in exps]
 
 def temperature_sample(logits, temperature):
+    if temperature == 0:
+        return max(range(len(logits)), key=lambda i: logits[i])
+    if temperature < 0:
+        raise ValueError("temperature must be non-negative")
     scaled = [z / temperature for z in logits]
     probs = softmax(scaled)
     return sample_from_probs(probs)
@@ -596,12 +615,15 @@ Demonstrate that gradients flow through the reparameterized sample but not throu
 
 ```python
 def gumbel_sample():
-    u = random.random()
+    # random.random() can return 0. Clamp away from both log singularities.
+    u = min(max(random.random(), 1e-15), 1.0 - 1e-15)
     return -math.log(-math.log(u))
 
 def gumbel_softmax(logits, temperature):
-    gumbels = [math.log(p) + gumbel_sample() for p in logits]
-    return softmax([g / temperature for g in gumbels])
+    if temperature <= 0:
+        raise ValueError("temperature must be positive")
+    perturbed = [logit + gumbel_sample() for logit in logits]
+    return softmax([value / temperature for value in perturbed])
 ```
 
 Show how decreasing temperature makes the output approach a one-hot vector.
@@ -610,7 +632,7 @@ Full implementations with all visualizations are in `code/sampling.py`.
 
 ## Use It
 
-With NumPy and SciPy, the production versions:
+With NumPy, vectorized production-style equivalents look like this:
 
 ```python
 import numpy as np
@@ -620,10 +642,10 @@ rng = np.random.default_rng(42)
 exponential_samples = rng.exponential(scale=2.0, size=10000)
 print(f"Exponential mean: {exponential_samples.mean():.4f} (expected 2.0)")
 
-from scipy import stats
-normal = stats.norm(loc=0, scale=1)
-print(f"CDF at 1.96: {normal.cdf(1.96):.4f}")
-print(f"Inverse CDF at 0.975: {normal.ppf(0.975):.4f}")
+rate = 0.5
+u = rng.random(10000)
+inverse_cdf_samples = -np.log1p(-u) / rate
+print(f"Inverse-CDF exponential mean: {inverse_cdf_samples.mean():.4f}")
 
 logits = np.array([2.0, 1.0, 0.5, 0.1, -1.0])
 temperature = 0.7
@@ -633,10 +655,7 @@ token = rng.choice(len(logits), p=probs)
 print(f"Sampled token index: {token}")
 ```
 
-For MCMC at scale, use dedicated libraries:
-- PyMC: full Bayesian modeling with NUTS (adaptive HMC)
-- emcee: ensemble MCMC sampler
-- NumPyro/JAX: GPU-accelerated MCMC
+At larger scales, practitioners often use dedicated MCMC libraries. They provide diagnostics and advanced samplers, but adding them here would exceed this course's dependency allowlist; the lesson stays NumPy and standard-library only.
 
 You built these from scratch. Now you know what the library calls are doing.
 
@@ -656,22 +675,22 @@ You built these from scratch. Now you know what the library calls are doing.
 
 | Term | What people say | What it actually means |
 |------|----------------|----------------------|
-| Sampling | "Drawing random values" | Generating values according to a probability distribution. The mechanism behind all generative AI |
-| Uniform distribution | "All equally likely" | Every value in [a, b] has equal probability density 1/(b-a). The starting point for all sampling methods |
-| Inverse CDF | "Probability transform" | F_inverse(U) converts a uniform sample into a sample from any distribution with known CDF. Exact and efficient |
-| Rejection sampling | "Propose and accept/reject" | Generate from a simple proposal, accept with probability proportional to target/proposal ratio. Exact but wastes samples |
-| Importance sampling | "Reweight samples" | Estimate expectations under p(x) using samples from q(x) by weighting each sample by p(x)/q(x). Core to PPO in RL |
-| Monte Carlo | "Average random samples" | Approximate integrals as sample averages. Error O(1/sqrt(N)) regardless of dimension |
-| MCMC | "Random walk that converges" | Construct a Markov chain whose stationary distribution is the target. Metropolis-Hastings is the foundational algorithm |
-| Metropolis-Hastings | "Accept uphill, sometimes downhill" | Propose moves, accept based on density ratio. Detailed balance ensures convergence to target distribution |
-| Gibbs sampling | "One variable at a time" | Update each variable from its conditional distribution holding others fixed. 100% acceptance rate |
+| Sampling | "Drawing random values" | Generating values according to a probability distribution; many generative systems use it to turn model probabilities or noise into outputs |
+| Uniform distribution | "All equally likely" | Equal-width subintervals of `[a,b]` have equal probability; individual continuous values each have probability zero |
+| Inverse CDF | "Probability transform" | The generalized inverse `F_inverse(U)` converts a uniform draw into a target draw; practical efficiency depends on evaluating the quantile |
+| Rejection sampling | "Propose and accept/reject" | Sample from a proposal whose scaled density envelopes the target, then accept by the target-to-envelope ratio |
+| Importance sampling | "Reweight samples" | Estimate expectations under `p` from samples under `q`; `q` must cover the relevant support and poor weights can cause huge variance |
+| Monte Carlo | "Average random samples" | Approximate expectations by sample averages; for independent finite-variance draws, standard error scales as `1/sqrt(N)` |
+| MCMC | "Random walk that converges" | Construct a Markov chain with the target as a stationary distribution, then diagnose convergence, mixing, and effective sample size |
+| Metropolis-Hastings | "Accept uphill, sometimes downhill" | Accept proposals using a target-and-proposal density ratio; detailed balance gives stationarity, while additional chain conditions are needed for convergence |
+| Gibbs sampling | "One variable at a time" | Draw each variable from its exact full conditional while holding the others fixed; there is no separate accept/reject step |
 | Temperature | "Confidence knob" | Divides logits by T before softmax. T<1 sharpens (more confident), T>1 flattens (more diverse) |
 | Top-k sampling | "Keep the k best" | Zero out all but the k highest-probability tokens, renormalize, sample. Fixed candidate set size |
 | Nucleus sampling (top-p) | "Keep the probable ones" | Keep the smallest set of tokens whose cumulative probability exceeds p. Adaptive candidate set size |
-| Reparameterization trick | "Move randomness outside" | Write z = mu + sigma * epsilon where epsilon ~ N(0,1). Makes sampling differentiable. Essential for VAE training |
-| Gumbel-Softmax | "Soft categorical sampling" | Differentiable approximation to categorical sampling using Gumbel noise + softmax with temperature |
-| Stratified sampling | "Forced coverage" | Divide sample space into strata, sample from each. Always lower variance than naive Monte Carlo |
-| Burn-in | "Warm-up period" | Initial MCMC samples discarded before the chain reaches its stationary distribution |
+| Reparameterization trick | "Move randomness outside" | Write `z = mu + sigma * epsilon` with parameter-free noise so pathwise gradients can flow through `mu` and `sigma` |
+| Gumbel-Softmax | "Soft categorical sampling" | A differentiable relaxation of categorical sampling; finite-temperature and straight-through gradients are biased approximations to the hard choice |
+| Stratified sampling | "Forced coverage" | Divide a population or domain into strata and combine within-stratum estimates using the correct stratum weights |
+| Burn-in | "Warm-up period" | Initial MCMC states discarded to reduce initialization effects; it cannot fix poor mixing |
 | Detailed balance | "Reversibility condition" | p(x) * T(x->y) = p(y) * T(y->x). Sufficient condition for p to be the stationary distribution of a Markov chain |
 | Diffusion sampling | "Iterative denoising" | Generate data by starting from noise and applying learned denoising steps. Each step is a conditional sampling operation |
 

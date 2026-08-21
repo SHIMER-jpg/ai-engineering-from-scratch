@@ -3,7 +3,7 @@
 > Derivatives tell you which way is downhill. That is all a neural network needs to learn.
 
 **Type:** Learn
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lessons 01-03
 **Time:** ~60 minutes
 
@@ -18,7 +18,7 @@
 
 You have a neural network with millions of weights. Each weight is a knob. You need to figure out which direction to turn every single knob to make the model slightly less wrong. Calculus gives you that direction.
 
-Without calculus, training a neural network would mean trying random changes and hoping for the best. With derivatives, you know exactly how each weight affects the error. You turn every knob the right way, every time.
+Without calculus, training a neural network would mean trying changes without a local signal about their effect. Derivatives provide that local signal: they estimate how a tiny change to each weight changes the loss. A gradient step is therefore informed, although it is not guaranteed to improve the loss if the step is too large or the gradient is noisy.
 
 ## The Concept
 
@@ -26,7 +26,20 @@ Without calculus, training a neural network would mean trying random changes and
 
 A derivative measures the rate of change. For a function y = f(x), the derivative f'(x) tells you: if you nudge x by a tiny amount, how much does y change?
 
-Geometrically, the derivative is the slope of the tangent line at a point.
+Before the derivative, start with an ordinary slope between two points. If the input changes from `x` to `x + h`, the output changes by `f(x + h) - f(x)`, so the slope of the secant line through those points is
+
+```text
+[f(x + h) - f(x)] / h
+```
+
+The symbol `h` is the horizontal distance between the points. A **limit** asks what value this slope approaches as `h` gets arbitrarily close to zero; it does not mean substituting `h = 0`, which would divide by zero. As the second point approaches the first, the secant line approaches the tangent line. Geometrically, the derivative is the slope of that tangent line.
+
+```mermaid
+graph LR
+    A["Two separated points"] --> B["Secant slope: average change"]
+    B -->|"h approaches 0"| C["Tangent slope: instantaneous change"]
+    C --> D["Derivative f'(x)"]
+```
 
 **f(x) = x^2:**
 
@@ -41,19 +54,19 @@ At x=2, the slope is 4. If you move x a tiny bit to the right, y increases by ab
 
 The formal definition:
 
-```
+```text
 f'(x) = lim   f(x + h) - f(x)
         h->0  -----------------
                      h
 ```
 
-In code, you skip the limit and just use a very small h. That is the numerical derivative.
+In code, you approximate the limit with a small nonzero `h`. That is a numerical derivative. Making `h` smaller does not always make the answer better: if it is extremely small, floating-point rounding can dominate.
 
 ### Partial derivatives: one variable at a time
 
 Real functions have many inputs. A neural network loss depends on thousands of weights. A partial derivative holds all variables constant except one, then takes the derivative with respect to that one.
 
-```
+```text
 f(x, y) = x^2 + 3xy + y^2
 
 df/dx = 2x + 3y     (treat y as a constant)
@@ -66,11 +79,17 @@ Each partial derivative answers: if I nudge just this one weight, how does the l
 
 The gradient collects every partial derivative into one vector. For a function f(x, y, z), the gradient is:
 
-```
-grad f = [ df/dx, df/dy, df/dz ]
+```text
+grad f = [df/dx, df/dy, df/dz]
 ```
 
-The gradient points in the direction of steepest ascent. To minimize a function, go in the opposite direction.
+The partial derivatives become the components of one vector because each one measures change along one coordinate axis. Together, they predict the change caused by a small vector step `delta`:
+
+```text
+f(x + delta) - f(x) ~= grad f dot delta
+```
+
+With ordinary Euclidean distance, the gradient points in the direction of steepest local ascent. To decrease a function locally, go in the opposite direction. This statement depends on how distance is measured; throughout this lesson, it is Euclidean distance.
 
 **Contour plot of f(x,y) = x^2 + y^2:**
 
@@ -87,7 +106,7 @@ This is gradient descent in a picture. Compute the gradient, negate it, take a s
 
 Training a neural network is optimization. You have a loss function L(w1, w2, ..., wn) that measures how wrong the model is. You want to minimize it.
 
-```
+```text
 Gradient descent update rule:
 
   w_new = w_old - learning_rate * dL/dw
@@ -108,9 +127,9 @@ The loss function L(w) forms a curve with peaks and valleys as the weight w vari
 |---------|-------------|
 | Global minimum | The lowest point on the entire curve -- the best solution |
 | Local minimum | A valley that is lower than its neighbors but not the lowest overall |
-| Slope | Gradient descent follows the slope downhill from any starting point |
+| Slope | Gradient descent follows the local negative slope from its chosen starting point |
 
-Gradient descent follows the slope downhill. It can get stuck in local minima, but in high-dimensional spaces (millions of weights) this is rarely a practical problem.
+Gradient descent follows a local downhill direction, not a map to the global minimum. In neural networks, saddle points, flat regions, noisy gradients, and badly scaled directions can matter as much as local minima. Momentum, adaptive optimizers, normalization, and learning-rate schedules help, but none guarantees the best solution.
 
 ### Numerical vs analytical derivatives
 
@@ -120,23 +139,23 @@ Analytical: apply calculus rules by hand. For f(x) = x^2, the derivative is f'(x
 
 Numerical: approximate using the definition. Compute f(x+h) and f(x-h) for a tiny h, then use the difference.
 
-```
+```text
 Numerical (central difference):
 
 f'(x) ~= f(x + h) - f(x - h)
           -----------------------
                   2h
 
-h = 0.0001 works well in practice
+h must balance truncation error against floating-point rounding
 ```
 
-Numerical derivatives are slower but work for any function. Analytical derivatives are fast but require you to derive the formula. Neural network frameworks use a third approach: automatic differentiation, which computes exact derivatives mechanically. You will see that in Phase 3.
+Numerical derivatives are slower and require the function to be defined near the point; they are mainly useful for checking gradients. Analytical derivatives use symbolic rules. Neural network frameworks use a third approach: automatic differentiation, which applies those derivative rules to the operations actually executed. Its results are exact up to floating-point arithmetic, not symbolic algebra. The next lesson builds automatic differentiation from scratch; Phase 3 then uses it to train neural networks.
 
 ### Derivatives by hand for simple functions
 
 These are the derivatives you will see over and over in ML.
 
-```
+```text
 Function        Derivative       Used in
 --------        ----------       -------
 f(x) = x^2     f'(x) = 2x      Loss functions (MSE)
@@ -150,7 +169,7 @@ f(x) = 1/(1+e^-x)  f'(x) = f(x)(1-f(x))   Sigmoid activation
 
 For f(x) = x^2:
 
-```
+```text
 f(x) = x^2    f'(x) = 2x
 
   x    f(x)   f'(x)   meaning
@@ -163,7 +182,7 @@ f(x) = x^2    f'(x) = 2x
 
 For f(w) = wx + b with x=3, b=1:
 
-```
+```text
 f(w) = 3w + 1    f'(w) = 3
 
 The derivative with respect to w is just x.
@@ -172,9 +191,9 @@ If x is big, a small change in w causes a big change in output.
 
 ### The chain rule
 
-When functions are composed, the chain rule tells you how to differentiate.
+When functions are composed, a change passes through each stage. The chain rule multiplies the local rates of change to get the total rate.
 
-```
+```text
 If y = f(g(x)), then dy/dx = f'(g(x)) * g'(x)
 
 Example: y = (3x + 1)^2
@@ -183,26 +202,36 @@ Example: y = (3x + 1)^2
   dy/dx = 2(3x + 1) * 3 = 6(3x + 1)
 ```
 
-Neural networks are chains of functions: input -> linear -> activation -> linear -> activation -> loss. Backpropagation is the chain rule applied repeatedly from output to input. That is the entire algorithm.
+Neural networks are compositions: input -> linear -> activation -> linear -> activation -> loss. Backpropagation applies the chain rule repeatedly from the scalar loss toward earlier variables while reusing intermediate results.
+
+With several inputs or paths, derivatives do not form only one chain. If `z` affects the loss through multiple children, the contributions add:
+
+```text
+dL/dz = sum over children c of (dL/dc) * (dc/dz)
+```
+
+This is the multivariable chain rule. The later computation-graph section makes that bookkeeping visible.
 
 ### The Hessian Matrix
 
-The gradient tells you the slope. The Hessian tells you the curvature.
+The gradient is made from first derivatives; differentiating those components again produces second derivatives. The Hessian organizes them into a matrix and describes local curvature: how the gradient itself changes as you move.
 
 The Hessian is the matrix of second-order partial derivatives. For a function f(x1, x2, ..., xn), entry (i, j) of the Hessian is:
 
-```
-H[i][j] = d^2f / (dx_i * dx_j)
+```text
+H[i][j] = partial^2 f / (partial x_i partial x_j)
 ```
 
 For a 2-variable function f(x, y):
 
-```
+```text
 H = | d^2f/dx^2    d^2f/dxdy |
     | d^2f/dydx    d^2f/dy^2 |
 ```
 
-**What the Hessian tells you at a critical point (where gradient = 0):**
+The diagonal entries measure curvature along individual coordinate axes. The off-diagonal entries measure interaction: whether changing one variable changes the slope with respect to another. For sufficiently smooth functions, the two mixed partials are equal, so the Hessian is symmetric and has real eigenvalues.
+
+**What a nondegenerate Hessian tells you at a critical point (where gradient = 0):**
 
 | Hessian property | Meaning | Example surface |
 |-----------------|---------|-----------------|
@@ -210,9 +239,13 @@ H = | d^2f/dx^2    d^2f/dxdy |
 | Negative definite (all eigenvalues < 0) | Local maximum | Bowl pointing down |
 | Indefinite (mixed eigenvalues) | Saddle point | Horse saddle shape |
 
+If some eigenvalues are zero, this test may be inconclusive; higher-order behavior can decide the point's type. Away from a critical point, Hessian signs describe curvature but do not by themselves label the point a minimum or maximum.
+
+Why eigenvalues? For a symmetric Hessian, its orthonormal eigenvectors give perpendicular directions with no mixed curvature. The corresponding eigenvalue is the second derivative along that direction: positive bends upward, negative bends downward, and zero is locally flat to second order.
+
 **Example:** f(x, y) = x^2 - y^2 (a saddle function)
 
-```
+```text
 df/dx = 2x       df/dy = -2y
 d^2f/dx^2 = 2    d^2f/dy^2 = -2    d^2f/dxdy = 0
 
@@ -225,7 +258,7 @@ Eigenvalues: 2 and -2 (one positive, one negative)
 
 Compare with f(x, y) = x^2 + y^2 (a bowl):
 
-```
+```text
 H = | 2  0 |
     | 0  2 |
 
@@ -235,46 +268,46 @@ Eigenvalues: 2 and 2 (both positive)
 
 **Why the Hessian matters in ML:**
 
-Newton's method uses the Hessian to take better optimization steps than gradient descent. Instead of just following the slope, it accounts for curvature:
+Newton's method builds a local quadratic model and chooses the stationary point of that model. Instead of using only slope, it accounts for curvature:
 
-```
+```text
 Newton's update:    w_new = w_old - H^(-1) * gradient
 Gradient descent:   w_new = w_old - lr * gradient
 ```
 
-Newton's method converges faster because the Hessian "rescales" the gradient -- steep directions get smaller steps, flat directions get larger steps.
+When the Hessian is invertible and positive definite near a minimum, this can rescale steep directions down and flatter directions up, giving very fast local convergence. Far from a minimum or with an indefinite Hessian, a raw Newton step may point somewhere unhelpful, so practical second-order methods use damping or trust regions. Implementations solve `H * step = gradient`; they generally do not form an explicit inverse.
 
 The catch: for a neural network with N parameters, the Hessian is N x N. A model with 1 million parameters would need a 1 trillion-entry matrix. That is why we use approximations.
 
 | Method | What it uses | Cost | Convergence |
 |--------|-------------|------|-------------|
-| Gradient descent | First derivatives only | O(N) per step | Slow (linear) |
-| Newton's method | Full Hessian | O(N^3) per step | Fast (quadratic) |
-| L-BFGS | Approximate Hessian from gradient history | O(N) per step | Medium (superlinear) |
-| Adam | Per-parameter adaptive rates (diagonal Hessian approx) | O(N) per step | Medium |
-| Natural gradient | Fisher information matrix (statistical Hessian) | O(N^2) per step | Fast |
+| Gradient descent | First derivatives only | O(N) optimizer state/work, plus gradient evaluation | Often linear locally under strong assumptions |
+| Newton's method | Full Hessian and a linear solve | O(N^2) storage; dense solve O(N^3) | Can be quadratic locally under strong assumptions |
+| L-BFGS | Limited gradient/step history | O(mN) for history size m | Often superlinear on smooth problems |
+| Adam | Running first and second moments of each gradient coordinate | O(N) | Problem-dependent |
+| Natural gradient | Fisher information geometry | Dense form can require O(N^2) storage | Problem-dependent |
 
-In practice, Adam is the default optimizer for deep learning. It approximates second-order information cheaply by tracking the running mean and variance of gradients per parameter.
+Adam is widely used in deep learning because it adapts each parameter's update using running estimates of the gradient's first and uncentered second moments. It is **not** a diagonal Hessian approximation: squared gradients and second derivatives are different quantities. Natural gradient is also distinct from Newton's method; the Fisher information measures sensitivity between nearby predictive distributions, though it coincides with certain expected loss Hessians under specific assumptions.
 
 ### Taylor Series Approximation
 
-Any smooth function can be approximated locally by a polynomial:
+A sufficiently differentiable function can be approximated locally by a polynomial, with a remainder that records the omitted error:
 
-```
-f(x + h) = f(x) + f'(x)*h + (1/2)*f''(x)*h^2 + (1/6)*f'''(x)*h^3 + ...
+```text
+f(x + h) = f(x) + f'(x)*h + (1/2)*f''(x)*h^2 + ... + remainder
 ```
 
-The more terms you include, the better the approximation -- but only near the point x.
+Near `x`, including another valid term often improves the approximation, but not every infinitely differentiable function equals its infinite Taylor series. Optimization usually needs only the first one or two local terms, not convergence of the full series.
 
 **Why Taylor series matter for ML:**
 
-- **First-order Taylor = gradient descent.** When you use f(x + h) ~ f(x) + f'(x)*h, you are making a linear approximation. Gradient descent minimizes this linear model to choose h = -lr * f'(x).
+- **First-order Taylor motivates gradient descent.** The model `f(x + h) ~= f(x) + f'(x)h` predicts that a small step opposite the derivative decreases the function. The linear model has no finite minimum by itself, so the learning rate (or a trust-region/step-size constraint) limits the step.
 
-- **Second-order Taylor = Newton's method.** Using f(x + h) ~ f(x) + f'(x)*h + (1/2)*f''(x)*h^2, you get a quadratic model. Minimizing it gives h = -f'(x)/f''(x) -- Newton's step.
+- **Second-order Taylor motivates Newton's method.** Using `f(x + h) ~= f(x) + f'(x)h + (1/2)f''(x)h^2` gives a quadratic model. Setting that model's derivative to zero gives `h = -f'(x)/f''(x)` when `f''(x)` is nonzero. It is a local minimum of the model only when `f''(x) > 0`.
 
-- **Loss function design.** MSE and cross-entropy are smooth, which means their Taylor expansions are well-behaved. This is not an accident. Smooth losses make optimization predictable.
+- **Loss function design.** MSE is smooth, and common cross-entropy implementations are smooth with respect to finite logits. Smoothness makes local derivative-based models useful, although it does not by itself make optimization easy or guarantee convergence.
 
-```
+```text
 Approximation order    What it captures    Optimization method
 -------------------    -----------------   -------------------
 0th order (constant)   Just the value      Random search
@@ -283,34 +316,42 @@ Approximation order    What it captures    Optimization method
 Higher orders          Finer structure     Rarely used in ML
 ```
 
-The key insight: all gradient-based optimization is really about approximating the loss function locally and stepping to the minimum of that approximation.
+The key insight: gradient-based optimization uses local information about the loss. Different optimizers turn that information into a step in different ways; they do not all literally minimize the same local approximation.
 
 ### Integrals in ML
 
-Derivatives tell you rates of change. Integrals compute accumulations -- area under a curve.
+Derivatives describe local change. Integrals reverse the viewpoint: they add infinitely many tiny contributions over a range. In one dimension, this accumulation is geometrically the signed area under a curve. For a nonnegative probability density, that signed area is ordinary area.
+
+An integral can be understood as the limit of increasingly fine weighted sums:
+
+```text
+integral from a to b of f(x) dx ~= sum_i f(x_i) * delta_x
+```
+
+Here `dx` indicates the variable being accumulated over; it is not multiplication by a standalone number named `dx`.
 
 In ML, you rarely compute integrals by hand, but the concept is everywhere:
 
 **Probability.** For a continuous random variable with density p(x):
-```
+```text
 P(a < X < b) = integral from a to b of p(x) dx
 ```
-The area under the probability density curve between a and b is the probability of landing in that range.
+The area under the probability density curve between `a` and `b` is the probability of landing in that range. A density value can exceed 1; it is the total area over all possible values that must equal 1.
 
 **Expected value.** The average outcome weighted by probability:
-```
+```text
 E[f(X)] = integral of f(x) * p(x) dx
 ```
-The expected loss over a data distribution is an integral. Training minimizes an empirical approximation of this.
+The expected loss over a continuous data distribution is an integral. For discrete outcomes, the corresponding operation is a sum. Training commonly minimizes an empirical average over sampled examples, which estimates the population expectation.
 
 **KL divergence.** Measures how different two distributions are:
-```
+```text
 KL(p || q) = integral of p(x) * log(p(x) / q(x)) dx
 ```
-Used in VAEs, knowledge distillation, and Bayesian inference.
+This expression assumes `q(x) > 0` wherever `p(x) > 0`; otherwise the divergence can be infinite. KL divergence is asymmetric: generally `KL(p || q) != KL(q || p)`. It appears in VAEs, knowledge distillation, and Bayesian inference.
 
 **Normalization constants.** In Bayesian inference:
-```
+```text
 p(w | data) = p(data | w) * p(w) / integral of p(data | w) * p(w) dw
 ```
 The denominator is an integral over all possible parameter values. It is often intractable, which is why we use approximations like MCMC and variational inference.
@@ -320,8 +361,10 @@ The denominator is an integral over all possible parameter values. It is often i
 | Area under curve | Probability from density functions |
 | Expected value | Loss functions, risk minimization |
 | KL divergence | VAEs, policy optimization, distillation |
-| Normalization | Bayesian posteriors, softmax denominator |
+| Normalization | Continuous probability densities and Bayesian posteriors |
 | Marginal likelihood | Model comparison, evidence lower bound (ELBO) |
+
+Softmax also normalizes values, but over a finite set of classes, so its denominator is a **sum**, not an integral.
 
 ### Multivariable Chain Rule in a Computation Graph
 
@@ -345,13 +388,15 @@ graph RL
     dz2 -->|"dz2/db = 1"| db["dL/db = dL/dz2 * 1"]
 ```
 
-Each arrow multiplies by the local derivative. The gradient for any parameter is the product of all local derivatives along the path from loss to that parameter. When paths branch and merge, you sum the contributions (multivariate chain rule).
+Each arrow contributes a local derivative. For one path, multiply the local derivatives along that path. If a variable reaches the loss through multiple paths, sum those path contributions (the multivariable chain rule).
+
+For this particular sigmoid plus binary-cross-entropy combination, multiplying the displayed local derivatives simplifies to `dL/dz2 = a - y`. Frameworks usually implement a numerically stable combined loss from logits rather than computing `log(sigmoid(z2))` directly.
 
 This is all backpropagation is: the chain rule applied systematically through a computation graph, from output to inputs.
 
 ### The Jacobian matrix
 
-When a function maps a vector to a vector (like a neural network layer), its derivative is a matrix. The Jacobian contains every partial derivative of every output with respect to every input.
+The gradient described earlier belongs to a **scalar-valued** function: many inputs, one output. When a function instead maps a vector to a vector, each output has its own gradient with respect to the inputs. Stacking those output gradients as rows gives the Jacobian.
 
 For f: R^n -> R^m, the Jacobian J is an m x n matrix:
 
@@ -362,7 +407,19 @@ For f: R^n -> R^m, the Jacobian J is an m x n matrix:
 | ... | ... | ... | ... | ... |
 | fm | dfm/dx1 | dfm/dx2 | ... | dfm/dxn |
 
-You will not compute Jacobians by hand for neural networks. PyTorch handles it. But knowing it exists helps you understand shapes in backpropagation: if a layer maps R^n to R^m, its Jacobian is m x n. The gradient flows backward through the transpose of this matrix.
+For a small input change `delta_x`, the Jacobian gives the first-order output change:
+
+```text
+delta_f ~= J * delta_x
+```
+
+If a layer maps `R^n` to `R^m`, its Jacobian is `m x n`. With column-vector gradients and a scalar loss `L`, the chain rule sends an upstream gradient backward as
+
+```text
+grad_x L = J^T * grad_f L
+```
+
+Neural-network libraries usually do not construct the full Jacobian. Reverse-mode automatic differentiation computes this vector-Jacobian product efficiently. That is the shape-level reason a transpose appears; it is not an arbitrary matrix trick.
 
 ### Why this matters for neural networks
 
@@ -383,6 +440,7 @@ graph RL
 ```
 
 Each weight update:
+
 - `W1 = W1 - lr * dL/dW1`
 - `W2 = W2 - lr * dL/dW2`
 
@@ -525,13 +583,13 @@ def taylor_approx(f, f_prime, f_double_prime, x0, h, order=2):
 
 x0 = 0.0
 for h in [0.1, 0.5, 1.0, 2.0]:
-    true_val = math.sin(h)
-    t1 = taylor_approx(math.sin, math.cos, lambda x: -math.sin(x), x0, h, order=1)
-    t2 = taylor_approx(math.sin, math.cos, lambda x: -math.sin(x), x0, h, order=2)
-    print(f"h={h:.1f}  sin(h)={true_val:.4f}  order1={t1:.4f}  order2={t2:.4f}")
+    true_val = math.exp(h)
+    t1 = taylor_approx(math.exp, math.exp, math.exp, x0, h, order=1)
+    t2 = taylor_approx(math.exp, math.exp, math.exp, x0, h, order=2)
+    print(f"h={h:.1f}  exp(h)={true_val:.4f}  order1={t1:.4f}  order2={t2:.4f}")
 ```
 
-Near x0=0, sin(x) ~ x (first-order Taylor). The approximation is excellent for small h but breaks down for large h. This is why gradient descent works best with small learning rates -- each step assumes the linear approximation is accurate.
+Near `x0 = 0`, `exp(h) ~= 1 + h` at first order and `exp(h) ~= 1 + h + h^2/2` at second order. The second-order model is visibly better nearby, while both lose accuracy as `h` grows. Gradient descent therefore needs a controlled step size: its local linear prediction becomes less reliable farther from the expansion point.
 
 ### Step 8: Why this matters for a neural network
 
@@ -600,7 +658,7 @@ You just built gradient descent from scratch. PyTorch automates the gradient com
 
 ## Exercises
 
-1. Implement `numerical_second_derivative(f, x)` using `numerical_derivative` called twice. Verify that the second derivative of x^3 at x=2 is 12.
+1. Implement `numerical_second_derivative(f, x)` using `numerical_derivative` called twice. Use a larger finite-difference step such as `h=1e-4` for the nested calculation, because second derivatives amplify rounding error. Verify that the second derivative of `x^3` at `x=2` is approximately 12.
 2. Use gradient descent to find the minimum of f(x, y) = (x - 3)^2 + (y + 1)^2. Start from (0, 0). The answer should converge to (3, -1).
 3. Add momentum to the gradient descent loop: maintain a velocity vector that accumulates past gradients. Compare convergence speed with and without momentum on f(x) = x^4 - 3x^2.
 

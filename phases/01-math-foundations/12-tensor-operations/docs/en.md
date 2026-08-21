@@ -20,13 +20,15 @@ You build a transformer. The forward pass looks clean. You run it and get: `Runt
 
 Shape errors are the most common bug in deep learning code. They are not hard conceptually -- each operation has a shape contract -- but they multiply fast. A transformer has dozens of reshapes, transposes, and broadcasts chained together. One wrong axis and the error cascades. Worse, some shape mistakes do not throw errors at all. They silently produce garbage by broadcasting along the wrong dimension or summing over the wrong axis.
 
-Matrices handle pairwise relationships between two sets of things. Real data does not fit into two dimensions. A batch of 32 RGB images at 224x224 is a 4D tensor: `(32, 3, 224, 224)`. Self-attention with 12 heads is also 4D: `(batch, heads, seq_len, head_dim)`. You need a data structure that generalizes to any number of dimensions, with operations that compose cleanly across all of them. That structure is the tensor. Master its operations and shape errors become trivially debuggable.
+A matrix has two axes; real workloads often need more named roles at once. A batch of 32 RGB images at 224x224 is represented as a 4D tensor with axes `(batch, channels, height, width)`, for example `(32, 3, 224, 224)`. Multi-head self-attention commonly represents queries as `(batch, heads, sequence, head_dim)`. A tensor array generalizes the storage and operations of vectors and matrices to any number of axes. Mastering those axis contracts makes shape errors systematic to debug, although semantic mistakes can still produce valid-looking shapes.
 
 ## The Concept
 
 ### What a tensor is
 
-A tensor is a multi-dimensional array of numbers with a uniform data type. The number of dimensions is the **rank** (or **order**). Each dimension is an **axis**. The **shape** is a tuple listing the size along each axis.
+In NumPy and deep-learning frameworks, a **tensor** is a multi-dimensional array whose elements have one data type. Strictly speaking, a mathematical tensor is a coordinate-independent multilinear object; this lesson uses the practical framework meaning: an n-dimensional array that represents its coordinates. A scalar, vector, and matrix are therefore rank-0, rank-1, and rank-2 tensor arrays.
+
+The number of axes is the tensor's **rank** (also called `ndim` or order). This is unrelated to **matrix rank**, which counts independent rows or columns. An **axis** is a numbered position in the shape, and the **shape** gives the size of every axis. Axis meanings are conventions supplied by the program: shape `(32, 3, 224, 224)` alone does not tell the computer which axis is channels.
 
 ```mermaid
 graph LR
@@ -58,11 +60,11 @@ graph TD
     end
 ```
 
-PyTorch uses NCHW (channels-first). TensorFlow defaults to NHWC (channels-last). Mismatched layouts cause silent slowdowns or errors.
+PyTorch `Conv2d` conventionally accepts NCHW (channels-first), while TensorFlow/Keras commonly defaults to NHWC (channels-last); both ecosystems have operations and configuration for other formats. These names describe **logical axis order**, not necessarily the physical order of bytes. Mixing conventions may raise an error, but it can also silently treat the wrong axis as channels when sizes happen to fit. A different physical memory format may affect performance without changing the logical shape.
 
 ### How memory layout works
 
-A 2D array in memory is a 1D sequence of bytes. **Strides** tell you how many elements to skip to move one step along each axis.
+A dense array ultimately refers to a one-dimensional storage buffer plus metadata. **Strides** tell indexing how far the storage address moves when an index advances by one along an axis. This lesson's scratch class and PyTorch report strides in elements; NumPy's `.strides` reports bytes.
 
 ```mermaid
 graph LR
@@ -74,22 +76,26 @@ graph LR
     end
 ```
 
-Transpose does not move data. It swaps the strides, making the tensor **non-contiguous** -- the elements for a row are no longer adjacent in memory.
+In NumPy and PyTorch, a basic transpose/permute normally creates a **view**: it changes shape and strides without moving the underlying values. Relative to standard row-major order, that view is often non-contiguous, so its logical rows are no longer adjacent in storage. “Contiguous” is always relative to a memory format; a transposed 2D NumPy array can, for example, be Fortran-contiguous rather than C-contiguous.
+
+The scratch `Tensor` is intentionally simpler: it owns a Python list in contiguous row-major order. Its `reshape` copies that list, and its `permute`/`transpose` copies and reorders values before computing fresh contiguous strides. That teaches the value mapping correctly, but it does **not** implement shared-storage views. The framework examples later in the lesson demonstrate real view and contiguity behavior.
 
 ### Broadcasting rules
 
-Broadcasting lets you operate on tensors of different shapes without copying data. Align shapes from the right. Two dimensions are compatible when they are equal or one is 1. Fewer dimensions get padded with 1s on the left.
+Broadcasting lets an operation act *as if* an operand were repeated without first copying that operand to the expanded shape. Align shapes from the right. Two aligned dimensions are compatible when they are equal or one is 1; a missing leading dimension behaves like 1. The result uses the shared size, or the non-1 size when one side is 1. The result itself still needs storage unless an operation is fused or lazy, and frameworks may represent an expanded operand with a zero stride.
 
-```
+```text
 Tensor A:     (8, 1, 6, 1)
 Tensor B:        (7, 1, 5)
 Padded B:     (1, 7, 1, 5)
 Result:       (8, 7, 6, 5)
 ```
 
+Read broadcasting from the last axis toward the first; axis names are not considered. For example, `(B, T, D) + (D,)` is valid because `D` aligns with the final axis. If the same values have shape `(B,)`, they will **not** automatically align with the batch axis; reshape them to `(B, 1, 1)`.
+
 ### Einsum: the universal tensor operation
 
-Einstein summation labels each axis with a letter. Axes in the input but not the output get summed. Axes in both are kept.
+Einstein summation labels each axis with a letter local to one expression; the letters have no built-in meaning. A label shared by operands means those axes must have compatible sizes and their values are paired. Labels omitted from the explicit output are summed over, while output labels remain as axes in the written order. Repeating a label within one operand selects a diagonal, as in `ii->i`; omitting it from the output then sums that diagonal, as in `ii->`.
 
 ```mermaid
 graph LR
@@ -99,7 +105,7 @@ graph LR
     end
 ```
 
-Key patterns: `i,i->` (dot product), `i,j->ij` (outer product), `ii->` (trace), `ij->ji` (transpose), `bij,bjk->bik` (batch matmul), `bhtd,bhsd->bhts` (attention scores).
+Key patterns: `i,i->` (dot product), `i,j->ij` (outer product), `ii->` (trace), `ij->ji` (transpose), `bij,bjk->bik` (batch matmul), `bhtd,bhsd->bhts` (attention scores). In the last expression, `b` and `h` select a batch and head, `t` selects a query position, `s` selects a key position, and only `d` is contracted.
 
 ```figure
 tensor-broadcast
@@ -149,7 +155,7 @@ For shape `(3, 4)`, strides are `(4, 1)` -- skip 4 elements to advance one row, 
 
 ### Step 2: Reshape, squeeze, unsqueeze
 
-Reshape changes the shape without changing element order. The total number of elements must stay the same. Use `-1` for one dimension to infer its size.
+Reshape changes how the same logical element order is grouped into axes. The total number of elements must stay the same. Use `-1` for at most one dimension to infer its size.
 
 ```python
 t = Tensor(list(range(12)), shape=(2, 6))
@@ -157,7 +163,9 @@ r = t.reshape((3, 4))
 r = t.reshape((-1, 3))
 ```
 
-Squeeze removes axes of size 1. Unsqueeze inserts one. Unsqueezing is critical for broadcasting -- a bias vector `(D,)` added to a batch `(B, T, D)` needs unsqueezing to `(1, 1, D)`.
+Whether reshape shares storage is implementation-dependent. The scratch method copies. NumPy and PyTorch return a view when the current strides permit it and may copy otherwise; PyTorch `.view(...)` is the stricter API that fails when a compatible shared-storage view is impossible. Mutating a view can therefore mutate its source, while mutating a copy cannot.
+
+Squeeze removes axes of size 1. Unsqueeze inserts one. Inserting singleton axes makes broadcasting intent explicit. A bias `(D,)` already broadcasts across `(B, T, D)`; `(1, 1, D)` states that intent visibly. By contrast, a per-batch scale `(B,)` must become `(B, 1, 1)` to align with the batch axis.
 
 ```python
 t = Tensor(list(range(6)), shape=(1, 3, 1, 2))
@@ -178,11 +186,11 @@ t4d = Tensor(list(range(24)), shape=(1, 2, 3, 4))
 perm = t4d.permute((0, 2, 3, 1))
 ```
 
-After transpose or permute, the tensor is non-contiguous in memory. In PyTorch, `view` fails on non-contiguous tensors -- use `reshape` or call `.contiguous()` first.
+In NumPy/PyTorch, transpose and permute usually return a strided view, which is often non-contiguous in the default row-major format. PyTorch `view` fails only when the requested view is incompatible with those strides; use `reshape` when a possible copy is acceptable, or `.contiguous().view(...)` when an explicit contiguous copy is intended. In the scratch class shown here, transpose and permute already copy into contiguous storage.
 
 ### Step 4: Element-wise operations and reductions
 
-Element-wise ops (add, multiply, subtract) apply independently to each element and preserve shape. Reductions (sum, mean, max) collapse one or more axes.
+Element-wise ops (add, multiply, subtract) apply independently at each result index. Equal-shaped operands preserve shape; broadcast operands produce the broadcasted shape. Reductions (sum, mean, max) combine values along one or more axes and remove those axes by default. NumPy and PyTorch can retain reduced axes at size 1 with `keepdims=True` and `keepdim=True`, respectively, which is useful for later broadcasting.
 
 ```python
 a = Tensor([[1, 2], [3, 4]])
@@ -232,11 +240,13 @@ batch_B = np.random.randn(4, 5, 2)
 batch_mm = np.einsum("bij,bjk->bik", batch_A, batch_B)
 ```
 
-The computational cost of a contraction is the product of all index sizes (kept and summed). For `bij,bjk->bik` with B=32, I=128, J=64, K=128: `32 * 128 * 64 * 128 = 33,554,432` multiply-adds.
+For the straightforward algorithm, the work of a contraction scales with the product of all kept and contracted index sizes. For `bij,bjk->bik` with B=32, I=128, J=64, K=128, there are `32 * 128 * 64 * 128 = 33,554,432` multiplied terms accumulated into outputs. Actual libraries may reorder contractions, fuse kernels, or use hardware-specific algorithms, so an einsum expression specifies the result rather than one mandatory execution plan.
 
 ### Step 7: Attention mechanism via einsum
 
 The `demo_attention_einsum()` function implements multi-head attention end to end.
+
+Let `B` be batch size, `H` the number of heads, `T` the number of query tokens, `S` the number of key/value tokens, `D` the per-head width, and `E = H * D` the model width. Self-attention has `S = T` and derives Q, K, and V from the same input; cross-attention may have `S != T` and derives K/V from a different input. The demo is self-attention and omits projection biases and masks for clarity.
 
 ```python
 B, H, T, D = 2, 4, 8, 16
@@ -244,9 +254,16 @@ E = H * D
 
 X = np.random.randn(B, T, E)
 W_q = np.random.randn(E, E) * 0.02
+W_k = np.random.randn(E, E) * 0.02
+W_v = np.random.randn(E, E) * 0.02
+W_o = np.random.randn(E, E) * 0.02
 
 Q = np.einsum("bte,ek->btk", X, W_q)
+K = np.einsum("bte,ek->btk", X, W_k)
+V = np.einsum("bte,ek->btk", X, W_v)
 Q = Q.reshape(B, T, H, D).transpose(0, 2, 1, 3)
+K = K.reshape(B, T, H, D).transpose(0, 2, 1, 3)
+V = V.reshape(B, T, H, D).transpose(0, 2, 1, 3)
 
 scores = np.einsum("bhtd,bhsd->bhts", Q, K) / np.sqrt(D)
 weights = softmax(scores, axis=-1)
@@ -257,6 +274,8 @@ output = np.einsum("bte,ek->btk", concat, W_o)
 ```
 
 Every step is a tensor operation: projection (matmul via einsum), head splitting (reshape + transpose), attention scores (batch matmul via einsum), weighted sum (batch matmul via einsum), head merging (transpose + reshape), output projection (matmul via einsum).
+
+For each batch, head, and query position, the score row contains one dot product with every key position. Dividing by `sqrt(D)` keeps dot-product scale from growing with head width under common initialization assumptions, helping softmax avoid immediate saturation. Softmax over the final `s` axis turns that row into nonnegative weights summing to 1; causal or padding masks must be applied to scores before softmax in a real model. The weighted sum then mixes the value vectors over `s`. Q/K dot products measure learned compatibility, not automatically semantic similarity.
 
 ## Use It
 
@@ -289,7 +308,7 @@ t.transpose(0, 1).contiguous()
 torch.einsum("ik,kj->ij", A, B)
 ```
 
-PyTorch adds autograd, GPU support, and optimized BLAS kernels. The shape semantics are identical. If you understand the scratch version, PyTorch shape errors become readable.
+PyTorch adds autograd, devices, dtypes, and optimized kernels. The core ideas transfer, but APIs differ in details such as stride units, axis argument names, view guarantees, supported broadcasting, and whether an operation returns a view or copy. Check a framework operation's contract rather than assuming identical behavior from the scratch class.
 
 ### Every neural network layer as a tensor operation
 
@@ -299,8 +318,10 @@ PyTorch adds autograd, GPU support, and optimized BLAS kernels. The shape semant
 | Attention QKV | `Q = X @ W_q` | `"btd,dh->bth"` |
 | Attention scores | `Q @ K.T / sqrt(d)` | `"bhtd,bhsd->bhts"` |
 | Attention output | `softmax(scores) @ V` | `"bhts,bhsd->bhtd"` |
-| Batch norm | `(X - mu) / sigma * gamma` | element-wise + broadcast |
-| Softmax | `exp(x) / sum(exp(x))` | element-wise + reduction |
+| Batch norm | `(X - mean) / sqrt(var + eps) * gamma + beta` | reductions + element-wise + broadcast |
+| Softmax | `exp(x - max(x)) / sum(exp(x - max(x)))` | element-wise + reductions |
+
+For batch normalization, the reduction axes depend on the data layout and layer: with NCHW activations, training statistics are commonly computed per channel over batch and spatial axes. Softmax must name its axis; attention normalizes over key positions, not over heads or feature width.
 
 ## Ship It
 
@@ -327,13 +348,13 @@ This lesson produces two reusable prompts:
 | Tensor | "A matrix but more dimensions" | A multi-dimensional array with uniform type and defined shape, strides, and operations |
 | Rank | "The number of dimensions" | The number of axes. A matrix has rank 2, not rank equal to its matrix rank |
 | Shape | "The size of the tensor" | A tuple listing the size along each axis. `(2, 3)` means 2 rows, 3 columns |
-| Stride | "How memory is laid out" | The number of elements to skip to advance one position along each axis |
+| Stride | "How memory is laid out" | The storage-address step for advancing one position along an axis; PyTorch uses elements and NumPy uses bytes |
 | Broadcasting | "It just works when shapes differ" | A strict set of rules: align from right, dimensions must be equal or one must be 1 |
-| Contiguous | "The tensor is normal" | Elements stored sequentially in memory with no gaps or reordering from the logical layout |
+| Contiguous | "The tensor is normal" | Strides match a recognized dense memory format; this is format-relative, not a property of the values |
 | Einsum | "A fancy way to write matmul" | A general notation that expresses any tensor contraction, outer product, trace, or transpose in one line |
-| View | "Same as reshape" | A tensor sharing the same memory buffer but with different shape/stride metadata. Fails on non-contiguous data |
-| Contraction | "Summing over an index" | The general operation where a shared index between tensors is multiplied and summed, producing a lower-rank result |
-| NCHW / NHWC | "PyTorch vs TensorFlow format" | Memory layout conventions for image tensors. NCHW puts channels before spatial dims, NHWC puts them after |
+| View | "Same as reshape" | An array sharing storage with its source but possibly using different shape/stride metadata; only some reshape requests are compatible with a view |
+| Contraction | "Summing over an index" | Multiplying entries and summing over one or more labeled axes, so those contracted labels do not appear in the output |
+| NCHW / NHWC | "PyTorch vs TensorFlow format" | Logical image-axis orders. NCHW puts channels before spatial axes; NHWC puts channels after them. Physical storage format is a separate concern |
 
 ## Further Reading
 

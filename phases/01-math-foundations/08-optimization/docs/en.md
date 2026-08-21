@@ -3,7 +3,7 @@
 > Training a neural network is nothing more than finding the bottom of a valley.
 
 **Type:** Build
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lessons 04-05 (Derivatives, Gradients)
 **Time:** ~75 minutes
 
@@ -16,9 +16,11 @@
 
 ## The Problem
 
-You have a loss function. It tells you how wrong your model is. You have gradients. They tell you which direction makes the loss worse. Now you need a strategy for walking downhill.
+You have a model with adjustable numbers called **parameters** (weights and biases). Given an input, the parameters determine the model's prediction. A **loss function** assigns a number to the prediction: lower means better for the chosen training objective. Training usually minimizes the average loss over examples, sometimes plus a regularization penalty.
 
-The naive approach is simple: move opposite the gradient. Scale the step by some number called the learning rate. Repeat. This is gradient descent, and it works. But "works" has caveats. Too large a learning rate and you overshoot the valley entirely, bouncing between walls. Too small and you crawl toward the answer over thousands of unnecessary steps. Hit a saddle point and you stop moving even though you have not found a minimum.
+You also have gradients. The gradient contains one partial derivative per parameter and points in the direction of steepest local increase. Now you need a strategy for moving the parameters in the opposite direction.
+
+The basic approach is simple: move opposite the gradient. Scale the step by some number called the learning rate. Repeat. This is gradient descent. But convergence depends on the function, starting point, and learning rate. Too large a learning rate can overshoot or diverge. Too small a learning rate can waste many steps. At an exact saddle point the gradient is zero, so plain deterministic gradient descent has no direction to move; near one, progress can be very slow.
 
 Every optimizer in deep learning is an answer to the same question: how do you get to the bottom of the valley faster and more reliably?
 
@@ -26,23 +28,43 @@ Every optimizer in deep learning is an answer to the same question: how do you g
 
 ### What optimization means
 
-Optimization is finding the input values that minimize (or maximize) a function. In machine learning, the function is the loss. The inputs are the model's weights. Training is optimization.
+Optimization is finding the input values that minimize (or maximize) a function. In machine learning, the function being minimized is the **objective**. It often equals the training loss, but it may also include regularization. Its inputs are the model parameters, not the model's data inputs.
 
+```text
+minimize J(theta) where:
+  theta = all trainable parameters (weights and biases)
+  J     = training objective, often average loss + regularization
 ```
-minimize L(w) where:
-  L = loss function
-  w = model weights (could be millions of parameters)
-```
+
+For a dataset with examples indexed by `i`, a common objective is
+
+$$
+J(\theta)=\frac{1}{N}\sum_{i=1}^{N}\ell(f_\theta(x_i),y_i)+\lambda R(\theta).
+$$
+
+Here, $f_\theta(x_i)$ is the model prediction, $\ell$ measures its error against target $y_i$, and $R$ is an optional penalty. The data stay fixed during an update; the optimizer changes $\theta$.
 
 ### Gradient descent (vanilla)
 
-The simplest optimizer. Compute the gradient of the loss with respect to every weight. Move each weight in the opposite direction of its gradient. Scale the step by the learning rate.
+The simplest optimizer computes the gradient of the objective with respect to every parameter. Move each parameter in the opposite direction of its gradient and scale the step by the learning rate.
 
-```
-w = w - lr * gradient
+```text
+theta_next = theta - learning_rate * gradient
 ```
 
-That is the entire algorithm. One line.
+Why the minus sign? For a small displacement $\Delta\theta$, the first-order approximation is
+
+$$
+J(\theta+\Delta\theta)\approx J(\theta)+\nabla J(\theta)^T\Delta\theta.
+$$
+
+Choosing $\Delta\theta=-\eta\nabla J(\theta)$ gives
+
+$$
+J(\theta+\Delta\theta)\approx J(\theta)-\eta\lVert\nabla J(\theta)\rVert^2,
+$$
+
+which decreases the objective locally when the learning rate $\eta>0$ is small enough. This is a local argument, not a promise that every step or every training run will reach the best possible solution.
 
 ```mermaid
 graph TD
@@ -72,29 +94,29 @@ graph LR
     end
 ```
 
-There is no formula for the right learning rate. You find it by experiment. Common starting points: 0.001 for Adam, 0.01 for SGD with momentum.
+There is no universal formula for the right learning rate. It depends on the objective's curvature, parameter scaling, optimizer, batch size, and schedule. For some smooth convex objectives, theory gives safe bounds; neural-network training normally requires measurement and tuning. Values such as `0.001` for Adam or `0.01` for momentum SGD are starting guesses, not guarantees.
 
 ### SGD vs batch vs mini-batch
 
-Vanilla gradient descent computes the gradient over the entire dataset before taking one step. This is called batch gradient descent. It is stable but slow.
+Batch gradient descent computes the gradient of the empirical objective over the entire training dataset before taking one step. It gives the exact gradient of that finite-data objective, but each step may be expensive.
 
-Stochastic gradient descent (SGD) computes the gradient on a single random sample and steps immediately. It is noisy but fast.
+Strictly, stochastic gradient descent (SGD) estimates the full-data gradient using one randomly sampled example and steps immediately. The estimate is noisy but cheap.
 
-Mini-batch gradient descent splits the difference. Compute the gradient over a small batch (32, 64, 128, 256 samples), then step. This is what everyone actually uses.
+Mini-batch gradient descent estimates it using several sampled examples, then steps. Deep-learning code commonly calls this simply "SGD." Useful batch sizes range far beyond the examples below and depend on hardware and training dynamics.
 
 | Variant | Batch size | Gradient quality | Speed per step | Noise |
 |---------|-----------|-----------------|---------------|-------|
-| Batch GD | Entire dataset | Exact | Slow | None |
+| Batch GD | Entire dataset | Exact for the empirical objective | Slow | None from sampling |
 | SGD | 1 sample | Very noisy | Fast | High |
 | Mini-batch | 32-256 | Good estimate | Balanced | Moderate |
 
-The noise in SGD and mini-batch is not a bug. It helps escape shallow local minima and saddle points.
+The sampling noise in SGD and mini-batch methods is not necessarily a bug: it can perturb the optimizer out of some flat or unstable regions and acts as an implicit regularizer. It does not guarantee escape from every saddle point or improve every problem. Also note that an update rule is only stochastic when its gradient comes from sampled data; applying it to the exact Rosenbrock gradient below is deterministic.
 
 ### Momentum: the ball rolling downhill
 
 Vanilla gradient descent only looks at the current gradient. If the gradient zigzags (common in narrow valleys), progress is slow. Momentum fixes this by accumulating past gradients into a velocity term.
 
-```
+```text
 v = beta * v + gradient
 w = w - lr * v
 ```
@@ -116,18 +138,18 @@ graph TD
     end
 ```
 
-`beta` (typically 0.9) controls how much history to keep. Higher beta means more momentum, smoother paths, but slower response to direction changes.
+`beta` (often 0.9) controls how much history to keep. Higher beta gives past gradients more influence and slows the response to direction changes. Libraries use a few algebraically equivalent momentum conventions, so the numerical meaning of the learning rate can differ slightly between formulations.
 
 ### Adam: adaptive learning rates
 
-Different weights need different learning rates. A weight that rarely gets large gradients should take bigger steps when it finally does. A weight that gets huge gradients constantly should take smaller steps.
+Different coordinates can have gradients on very different scales. Adam rescales the momentum-like update for each coordinate using a running estimate of that coordinate's squared gradients. This often makes optimization less sensitive to scale, although it does not determine a universally correct step size for each weight.
 
 Adam (Adaptive Moment Estimation) tracks two things per weight:
 
 1. First moment (m): running average of gradients (like momentum)
 2. Second moment (v): running average of squared gradients (gradient magnitude)
 
-```
+```text
 m = beta1 * m + (1 - beta1) * gradient
 v = beta2 * v + (1 - beta2) * gradient^2
 
@@ -137,28 +159,30 @@ v_hat = v / (1 - beta2^t)    bias correction
 w = w - lr * m_hat / (sqrt(v_hat) + epsilon)
 ```
 
-The division by `sqrt(v_hat)` is the key insight. Weights with large gradients get divided by a large number (small effective step). Weights with small gradients get divided by a small number (large effective step). Each weight gets its own adaptive learning rate.
+The division by `sqrt(v_hat)` normalizes each coordinate by its recent root-mean-square gradient. Coordinates with persistently larger squared gradients are scaled down relative to coordinates with smaller ones. `epsilon` prevents division by zero and affects numerical behavior when `v_hat` is tiny.
 
-Default hyperparameters: `lr=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8`. These defaults work well for most problems.
+Why the hats? Because `m` and `v` start at zero, their early exponential averages are biased toward zero. After $t$ updates their expected scale is reduced by factors related to $1-\beta_1^t$ and $1-\beta_2^t$. Dividing by those factors removes this initialization bias under the usual stationary-gradient approximation.
+
+Common defaults are `lr=0.001, beta1=0.9, beta2=0.999, epsilon=1e-8`. They are useful baselines, but model family, precision, batch size, and objective can require different values.
 
 ### Learning rate schedules
 
-A fixed learning rate is a compromise. Early in training, you want large steps to make fast progress. Late in training, you want small steps to fine-tune near the minimum.
+A fixed learning rate is a compromise. A larger rate can make faster early progress, while a smaller late-training rate can reduce oscillation and refine the solution. **Warmup** does the reverse briefly at the start: it raises the rate gradually from a small value because early gradients and optimizer statistics can be poorly calibrated. After warmup, a decay schedule usually takes over.
 
 Common schedules:
 
 | Schedule | Formula | Use case |
 |----------|---------|----------|
 | Step decay | lr = lr * factor every N epochs | Simple, manual control |
-| Exponential decay | lr = lr_0 * decay^t | Smooth reduction |
-| Cosine annealing | lr = lr_min + 0.5 * (lr_max - lr_min) * (1 + cos(pi * t / T)) | Transformers, modern training |
+| Exponential decay | $\eta_t=\eta_0\gamma^t$ | Smooth reduction |
+| Cosine annealing | $\eta_t=\eta_{min}+\frac{1}{2}(\eta_{max}-\eta_{min})(1+\cos(\pi t/T))$ | Smooth decay over a planned interval |
 | Warmup + decay | Linear ramp up, then decay | Large models, prevents early instability |
 
 ### Convex vs non-convex
 
-A convex function has one minimum. Gradient descent always finds it. A quadratic like `f(x) = x^2` is convex.
+A convex function has no misleading local minima: every local minimum is global, though there may be more than one global minimizer. A quadratic like $f(x)=x^2$ is convex. With appropriate smoothness, a suitable learning rate, and enough iterations, gradient descent has convergence guarantees; convexity alone does not mean every implementation always reaches a minimizer.
 
-Neural network loss functions are non-convex. They have many local minima, saddle points, and flat regions.
+Neural-network objectives are generally non-convex. Depending on architecture, data, and parameterization, they can contain saddle points, flat directions, and multiple basins.
 
 ```mermaid
 graph LR
@@ -174,11 +198,17 @@ graph LR
     end
 ```
 
-In practice, local minima in high-dimensional neural networks are rarely a problem. Most local minima have loss values close to the global minimum. Saddle points (flat in some directions, curved in others) are the real obstacle. Momentum and noise from mini-batches help escape them.
+In many large neural networks, optimization reaches useful solutions without proving that they are global minima. Saddle points and broad flat regions can slow training, while poor conditioning can cause severe zigzags. Momentum and mini-batch noise can help in some such regions, but neither guarantees escape. At an exact stationary point, a deterministic optimizer receiving an exactly zero gradient remains there unless another effect introduces a perturbation.
 
 ### Loss landscape visualization
 
-The loss is a function of all weights. For a model with 1 million weights, the loss landscape lives in 1,000,001-dimensional space. We visualize it by picking two random directions in weight space and plotting the loss along those directions, producing a 2D surface.
+The loss is a scalar function of all parameters. For a model with one million parameters, its domain is one-million-dimensional; its graph adds the loss as one more coordinate. We cannot view that graph directly, so we choose two directions $d_1,d_2$ in parameter space and plot
+
+$$
+(\alpha,\beta)\mapsto J(\theta_0+\alpha d_1+\beta d_2).
+$$
+
+This is only a two-dimensional slice. Its appearance depends on the chosen directions and their scaling, so it cannot reveal the entire landscape.
 
 ```mermaid
 graph TD
@@ -193,7 +223,7 @@ graph TD
     style GM fill:#66ff66,color:#000
 ```
 
-Sharp minima generalize poorly. Flat minima generalize well. This is one reason SGD with momentum often outperforms Adam on final test accuracy: its noise prevents settling into sharp minima.
+Flatness is sometimes associated with robustness and generalization, but raw "sharpness" changes under parameter rescaling and is not, by itself, a universal predictor. Likewise, momentum SGD sometimes generalizes better than Adam on particular tasks, but this is empirical and depends on tuning, regularization, architecture, and data—not a guaranteed consequence of SGD noise.
 
 ```figure
 gradient-descent
@@ -205,7 +235,7 @@ gradient-descent
 
 The Rosenbrock function is a classic optimization benchmark. Its minimum is at (1, 1) inside a narrow curved valley that is easy to find but hard to follow.
 
-```
+```text
 f(x, y) = (1 - x)^2 + 100 * (y - x^2)^2
 ```
 
@@ -232,7 +262,9 @@ class GradientDescent:
         return [p - self.lr * g for p, g in zip(params, grads)]
 ```
 
-### Step 3: SGD with momentum
+### Step 3: Momentum update
+
+This class implements the momentum rule. It becomes momentum **SGD** when `grads` comes from a randomly sampled example or mini-batch. In the Rosenbrock comparison, `grads` is the exact analytic gradient, so this run is deterministic momentum gradient descent.
 
 ```python
 class SGDMomentum:
@@ -313,7 +345,7 @@ for name, history in [("GD", gd_history), ("SGD+M", sgd_history), ("Adam", adam_
     print(f"{name:6s} -> x={final[0]:.6f}, y={final[1]:.6f}, loss={loss:.8f}")
 ```
 
-Expected output: Adam converges fastest. SGD with momentum follows a smoother path. Vanilla GD makes slow progress along the narrow valley.
+The exact ranking depends on learning rates, starting point, and step budget. With the values above, inspect the printed losses rather than treating one optimizer as inherently fastest. This toy deterministic problem tests update geometry; it does not reproduce the sampling noise of neural-network training.
 
 ## Use It
 
@@ -331,13 +363,13 @@ adamw = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.01)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(adam, T_max=100)
 ```
 
-Rules of thumb:
+Starting heuristics to validate on your own training and validation metrics:
 
-- Start with Adam (lr=0.001). It works for most problems without tuning.
-- Switch to SGD with momentum (lr=0.01, momentum=0.9) when you need the best final accuracy and can afford more tuning.
-- Use AdamW (Adam with decoupled weight decay) for transformers.
-- Always use a learning rate schedule for training runs longer than a few epochs.
-- If training is unstable, reduce the learning rate. If training is too slow, increase it.
+- Adam or AdamW at `lr=0.001` is a common baseline, not a universal optimum.
+- Momentum SGD can be competitive when carefully tuned; it does not guarantee better final accuracy.
+- AdamW is a common transformer choice because it decouples weight decay from Adam's adaptive gradient update.
+- Schedules are common for long runs, but their usefulness and shape should be validated.
+- If training is unstable, inspect gradient scale, data, precision, and implementation as well as lowering the learning rate. Slow training does not automatically mean the rate should be increased.
 
 ## Ship It
 
@@ -351,7 +383,7 @@ The optimizer classes built here reappear in Phase 3 when we train a neural netw
 
 2. **Momentum comparison.** Run SGD with momentum values [0.0, 0.5, 0.9, 0.99] on the Rosenbrock function. Track the loss at every step. Which momentum value converges fastest? Which overshoots?
 
-3. **Saddle point escape.** Define the function `f(x, y) = x^2 - y^2` (a saddle point at the origin). Start at (0.01, 0.01). Compare how vanilla GD, SGD with momentum, and Adam behave. Which escapes the saddle point?
+3. **Saddle point behavior.** Define the function `f(x, y) = x^2 - y^2` (a saddle point at the origin). Start at `(0.01, 0.01)` and compare vanilla GD, deterministic momentum, and Adam. The negative-curvature `y` direction drives the parameters away; this is not evidence of stochastic escape. Then start exactly at `(0, 0)` and explain why all three remain there with exact gradients.
 
 4. **Implement learning rate decay.** Add an exponential decay schedule to the GradientDescent class: `lr = lr_0 * 0.999^step`. Compare convergence with and without decay on the Rosenbrock function.
 
@@ -367,7 +399,7 @@ The optimizer classes built here reappear in Phase 3 when we train a neural netw
 | Adam | "The default optimizer" | Adaptive Moment Estimation. Tracks per-weight running averages of gradients and squared gradients to give each weight its own learning rate. |
 | Bias correction | "Fix the cold start" | Adam's first and second moments are initialized to zero. Bias correction divides by (1 - beta^t) to compensate during early steps. |
 | Learning rate schedule | "Change lr over time" | A function that adjusts the learning rate during training. Large steps early, small steps late. |
-| Convex function | "One valley" | A function where any local minimum is the global minimum. Gradient descent always finds it. Neural network losses are not convex. |
+| Convex function | "No deceptive valley" | A function where every local minimum is global. Gradient-descent convergence still requires conditions such as a suitable learning rate and regularity of the objective. |
 | Saddle point | "Flat but not a minimum" | A point where the gradient is zero but it is a minimum in some directions and a maximum in others. Common in high dimensions. |
 | Loss landscape | "The terrain" | The loss function plotted over weight space. Visualized by slicing along two random directions. |
 | Convergence | "Getting there" | The optimizer has reached a point where further steps do not meaningfully reduce the loss. |

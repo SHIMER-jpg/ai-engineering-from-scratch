@@ -1,6 +1,6 @@
 # The Fourier Transform
 
-> Every signal is a sum of sine waves. The Fourier transform tells you which ones.
+> A finite sampled signal can be re-expressed as a weighted sum of discrete complex sinusoids; the Fourier transform finds those weights.
 
 **Type:** Build
 **Language:** Python
@@ -20,23 +20,40 @@ An audio recording is a sequence of pressure measurements over time. A stock pri
 
 But many patterns are invisible in the time domain. Is this audio signal a pure tone or a chord? Does this stock price have a weekly cycle? Does this image have a repeating texture? These questions are about frequency content, and the time domain hides it.
 
-The Fourier transform converts data from the time domain to the frequency domain. It takes a signal and decomposes it into sine waves of different frequencies. Each sine wave has an amplitude (how strong it is) and a phase (where it starts). The Fourier transform tells you both.
+The Fourier transform converts data from the time domain to the frequency domain. For the DFT, this means treating a finite list of samples as one period of a repeating signal and decomposing it into a fixed set of complex sinusoids. Each coefficient carries magnitude (strength) and phase (alignment). Converting that magnitude into a physical sinusoid amplitude requires a normalization convention, explained below.
 
-This matters for ML because frequency-domain thinking appears everywhere. Convolutional neural networks perform convolution, which is multiplication in the frequency domain. Transformer positional encodings use frequency decomposition to represent position. Audio models (speech recognition, music generation) operate on spectrograms -- frequency representations of sound. Time series models look for periodic patterns. Understanding the Fourier transform gives you the vocabulary to work with all of these.
+This matters for ML because frequency-domain thinking appears in many systems. CNN libraries usually compute sliding cross-correlation, a close relative of convolution; either operation can sometimes be accelerated in the frequency domain. Sinusoidal transformer position encodings use multiple frequencies, though they are not themselves a Fourier transform. Many audio models consume spectrogram-derived features, and time-series models use spectra to expose periodic patterns.
 
 ## The Concept
+
+### Bridge from samples and complex numbers
+
+A sample index and a frequency-bin index answer different questions:
+
+- `n` identifies **when** (or where) a measurement was taken: `x[n]`.
+- `k` identifies **which discrete oscillation** is being tested: `X[k]`.
+
+If samples are taken every `1/fs` seconds, sample `n` occurs at `t_n = n/fs`. The DFT basis for bin `k` completes `k` cycles across the `N`-sample record. Euler's identity connects the complex notation to familiar waves:
+
+```text
+e^(i theta) = cos(theta) + i sin(theta)
+```
+
+Multiplying by `e^(-i theta)` and summing measures how strongly the samples align with that rotating unit vector. The real and imaginary parts retain the cosine-like and sine-like alignment together, which is why the coefficients are complex even when the input is real.
+
+This is the same change-of-basis idea used earlier in linear algebra, now with a basis chosen in advance: the `N` sampled complex sinusoids are mutually orthogonal over the `N` sample positions. The DFT coefficient is the coordinate along one of those frequency directions. Unlike Gram-Schmidt, the DFT does not construct a basis from the input signal; it tests the signal against this fixed Fourier basis.
 
 ### The DFT definition
 
 Given N samples x[0], x[1], ..., x[N-1], the Discrete Fourier Transform produces N frequency coefficients X[0], X[1], ..., X[N-1]:
 
-```
+```text
 X[k] = sum_{n=0}^{N-1} x[n] * e^(-2*pi*i*k*n/N)
 
 for k = 0, 1, ..., N-1
 ```
 
-Each X[k] is a complex number. Its magnitude |X[k]| tells you the amplitude of frequency k. Its phase angle(X[k]) tells you the phase offset of that frequency.
+Each `X[k]` is a complex coefficient. Its magnitude `|X[k]|` measures how strongly bin `k` is present under this unnormalized forward-DFT convention, and `angle(X[k])` gives its phase relative to the record boundary. The bin number is not a frequency in hertz until the sample rate is known: `f_k = k fs/N` for the nonnegative bins.
 
 The key insight: `e^(-2*pi*i*k*n/N)` is a rotating phasor at frequency k. The DFT computes the correlation between the signal and each of N equally-spaced frequencies. If the signal contains energy at frequency k, the correlation is large. If not, it is near zero.
 
@@ -44,35 +61,35 @@ The key insight: `e^(-2*pi*i*k*n/N)` is a rotating phasor at frequency k. The DF
 
 **X[0]: the DC component.** This is the sum of all samples -- proportional to the mean. It represents the constant (zero-frequency) offset of the signal.
 
-```
+```text
 X[0] = sum_{n=0}^{N-1} x[n] * e^0 = sum of all samples
 ```
 
-**X[k] for 1 <= k <= N/2: positive frequencies.** X[k] represents frequency k cycles per N samples. Higher k means higher frequency (faster oscillation).
+**Positive-frequency bins.** For even `N`, bins `1` through `N/2 - 1` represent positive frequencies; for odd `N`, they run through `(N-1)/2`. Bin `k` represents `k` cycles per `N` samples. Higher `k` means faster oscillation up to Nyquist.
 
-**X[N/2]: the Nyquist frequency.** The highest frequency you can represent with N samples. Above this, you get aliasing -- high frequencies masquerading as low ones.
+**X[N/2]: the Nyquist bin (even N only).** It represents `fs/2`, the highest distinct sampled frequency. Nyquist is set by the sample rate, not by `N`; increasing `N` at fixed `fs` makes bins closer together but does not raise Nyquist.
 
-**X[k] for N/2 < k < N: negative frequencies.** For real-valued signals, X[N-k] = conj(X[k]). The negative frequencies are mirror images of the positive ones. This is why the useful information is in the first N/2 + 1 coefficients.
+**Upper-index bins are negative frequencies.** Interpret bin `k > N/2` as `(k-N)fs/N`. For real-valued signals, `X[N-k] = conj(X[k])`, so these bins carry the conjugate counterparts of the positive-frequency bins rather than new independent information. For complex inputs, that symmetry need not hold. Negative frequencies are not "fake": together with positive frequencies they encode the direction of complex rotation, and both are needed to reconstruct a real sinusoid.
 
 ### Inverse DFT
 
 The inverse DFT reconstructs the original signal from its frequency coefficients:
 
-```
+```text
 x[n] = (1/N) * sum_{k=0}^{N-1} X[k] * e^(2*pi*i*k*n/N)
 
 for n = 0, 1, ..., N-1
 ```
 
-The only differences from the forward DFT: the sign in the exponent is positive (not negative), and there is a 1/N normalization factor.
+The only differences from the forward DFT under **this convention** are the positive exponent and the `1/N` factor. Other libraries may split normalization between the forward and inverse transforms, so always check the convention before comparing coefficients.
 
-The inverse DFT is perfect reconstruction. No information is lost. You can go from time domain to frequency domain and back without any error. The DFT is a change of basis -- it re-expresses the same information in a different coordinate system.
+Mathematically, the inverse DFT reconstructs all `N` samples exactly: the DFT is an invertible change of basis, not compression. Computer arithmetic introduces tiny roundoff errors. Discarding phase, dropping bins, or rounding coefficients *does* lose information.
 
 ### The FFT: making it fast
 
 The DFT as defined above is O(N^2): for each of N output coefficients, you sum over N input samples. For N = 1 million, that is 10^12 operations.
 
-The Fast Fourier Transform (FFT) computes the same result in O(N log N). For N = 1 million, that is about 20 million operations instead of a trillion. This is what makes frequency analysis practical.
+The Fast Fourier Transform (FFT) is a family of algorithms that computes the same DFT in `O(N log N)` arithmetic operations. The rough comparison `N log2 N` versus `N^2` explains the scale-up, although actual operation counts and runtime constants depend on the implementation and hardware.
 
 The Cooley-Tukey algorithm (the most common FFT) works by divide and conquer:
 
@@ -80,7 +97,7 @@ The Cooley-Tukey algorithm (the most common FFT) works by divide and conquer:
 2. Compute the DFT of each half recursively.
 3. Combine the two half-size DFTs using "twiddle factors" e^(-2*pi*i*k/N).
 
-```
+```text
 X[k] = E[k] + e^(-2*pi*i*k/N) * O[k]          for k = 0, ..., N/2 - 1
 X[k + N/2] = E[k] - e^(-2*pi*i*k/N) * O[k]    for k = 0, ..., N/2 - 1
 
@@ -106,30 +123,32 @@ graph TD
     end
 ```
 
-The FFT requires the signal length to be a power of 2. In practice, signals are zero-padded to the next power of 2.
+This simple radix-2 Cooley-Tukey implementation requires a power-of-two length. FFTs in general do not: mixed-radix, Bluestein, and other algorithms handle many lengths. Production libraries often support arbitrary lengths, although padding to a nearby efficient length can improve speed. Padding is an implementation choice and changes the density of sampled frequency points; it does not add measured information.
 
 ### Spectral analysis
 
-The **power spectrum** is |X[k]|^2 -- the squared magnitude of each frequency coefficient. It shows how much energy is at each frequency.
+The **raw squared-magnitude spectrum** is `|X[k]|^2`. With the DFT convention above, Parseval's theorem uses a `1/N` factor, so normalization is required when interpreting this as energy or power in physical units.
 
-The **phase spectrum** is angle(X[k]) -- the phase offset of each frequency. For most analysis tasks, you care about the power spectrum and ignore the phase.
+The **phase spectrum** is `angle(X[k])`, the phase offset of each bin. Magnitude is useful for detecting frequencies, but phase controls timing and waveform shape and is essential for exact reconstruction. It is safe to ignore phase only when the task truly needs magnitude-only features.
 
-```
+```text
 Power at frequency k:  P[k] = |X[k]|^2 = X[k].real^2 + X[k].imag^2
 Phase at frequency k:  phi[k] = atan2(X[k].imag, X[k].real)
 ```
+
+For a real signal containing a sinusoid exactly on a DFT bin, a common **single-sided amplitude spectrum** is `2|X[k]|/N` for interior positive-frequency bins. Do not double DC or, for even `N`, the Nyquist bin. A two-sided amplitude spectrum instead uses `|X[k]|/N` for every bin. Windowing changes amplitude too, so amplitude estimation may also require correction by the window's coherent gain.
 
 ### Frequency resolution
 
 The frequency resolution of the DFT depends on the number of samples N and the sampling rate fs.
 
-```
+```text
 Frequency of bin k:      f_k = k * fs / N
 Frequency resolution:    delta_f = fs / N
 Maximum frequency:       f_max = fs / 2  (Nyquist)
 ```
 
-To resolve two frequencies that are close together, you need more samples. To capture high frequencies, you need a higher sampling rate.
+Because `T = N/fs`, bin spacing is also `1/T`. A longer observation gives denser bins and usually helps separate nearby stationary tones. Actual separability also depends on the window and signal-to-noise ratio: windows that suppress leakage broaden each peak. To sample higher frequencies without aliasing, you need a higher sample rate and an appropriate anti-aliasing filter.
 
 ### The convolution theorem
 
@@ -137,7 +156,7 @@ This is one of the most important results in signal processing and directly rele
 
 **Convolution in the time domain equals pointwise multiplication in the frequency domain.**
 
-```
+```text
 x * h = IFFT(FFT(x) . FFT(h))
 
 where * is convolution and . is element-wise multiplication
@@ -146,11 +165,11 @@ where * is convolution and . is element-wise multiplication
 Why this matters:
 
 - Direct convolution of two signals of length N and M takes O(N*M) operations.
-- FFT-based convolution takes O(N log N): transform both, multiply, transform back.
+- If the padded transform length is `L >= N + M - 1`, FFT-based convolution takes `O(L log L)`.
 - For large kernels, FFT convolution is dramatically faster.
-- This is exactly what happens in convolutional layers with large receptive fields.
+- Some convolutional layers with large kernels are implemented this way; many use direct, tiled, or other optimized algorithms instead.
 
-Note: the DFT computes circular convolution (the signal wraps around). For linear convolution (no wraparound), zero-pad both signals to length N + M - 1 before computing.
+The equation as written uses the lesson's convention: the forward DFT is unscaled and the inverse carries `1/L`. With another normalization convention, an additional scale factor may be needed. An `L`-point DFT product naturally produces length-`L` circular convolution (indices wrap modulo `L`). For linear convolution of lengths `N` and `M`, zero-pad both to at least `N + M - 1` before transforming; a longer efficient FFT length is also valid, then trim the result.
 
 ```mermaid
 graph LR
@@ -172,7 +191,7 @@ graph LR
 
 The DFT assumes the signal is periodic -- it treats the N samples as one period of an infinitely repeating signal. If the signal does not start and end at the same value, this creates a discontinuity at the boundary, which shows up as spurious high-frequency content. This is called spectral leakage.
 
-Windowing reduces leakage by tapering the signal to zero at both ends before computing the DFT.
+Windowing reduces leakage by tapering the signal near its ends before computing the DFT (some windows reach zero exactly; others do not). This is a tradeoff, not a free cleanup: lower side lobes reduce contamination from strong nearby tones, while a wider main lobe makes close tones harder to separate and changes measured amplitude.
 
 Common windows:
 
@@ -183,7 +202,7 @@ Common windows:
 | Hamming | Modified cosine | Moderate | Lower (-42 dB) | Audio processing, speech analysis |
 | Blackman | Triple cosine | Wide | Very low (-58 dB) | When side lobe suppression is critical |
 
-```
+```text
 Hann window:    w[n] = 0.5 * (1 - cos(2*pi*n / (N-1)))
 Hamming window: w[n] = 0.54 - 0.46 * cos(2*pi*n / (N-1))
 ```
@@ -195,35 +214,35 @@ Apply the window by multiplying it element-wise with the signal before the DFT: 
 | Property | Time Domain | Frequency Domain |
 |----------|-------------|-----------------|
 | Linearity | a*x + b*y | a*X + b*Y |
-| Time shift | x[n - k] | X[f] * e^(-2*pi*i*f*k/N) |
-| Frequency shift | x[n] * e^(2*pi*i*f0*n/N) | X[f - f0] |
+| Circular time shift by m | x[(n - m) mod N] | X[k] * e^(-2*pi*i*k*m/N) |
+| Integer-bin frequency shift by k0 | x[n] * e^(2*pi*i*k0*n/N) | X[(k-k0) mod N] |
 | Convolution | x * h | X * H (pointwise) |
-| Multiplication | x * h (pointwise) | X * H (circular convolution, scaled by 1/N) |
+| Pointwise multiplication | x[n]h[n] | (1/N) times the circular convolution of X and H |
 | Parseval's theorem | sum \|x[n]\|^2 | (1/N) * sum \|X[k]\|^2 |
 | Conjugate symmetry (real input) | x[n] real | X[k] = conj(X[N-k]) |
 
-Parseval's theorem says the total energy is the same in both domains. Energy is conserved through the transform.
+Parseval's theorem says the time-domain energy equals the properly normalized frequency-domain energy. The factor shown is specific to the unnormalized-forward, `1/N`-inverse convention used here.
 
 ### Connection to positional encodings
 
 The original Transformer uses sinusoidal positional encodings:
 
-```
+```text
 PE(pos, 2i)   = sin(pos / 10000^(2i/d_model))
 PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
 ```
 
-Each dimension pair (2i, 2i+1) oscillates at a different frequency. The frequencies are geometrically spaced from high (dimension 0,1) to low (last dimensions). This gives each position a unique pattern across all frequency bands -- similar to how Fourier coefficients uniquely identify a signal.
+Each dimension pair `(2i, 2i+1)` evaluates sine and cosine at a different angular frequency. The frequencies are geometrically spaced from high to low. This is Fourier-like feature construction, but no DFT is being computed: position is mapped directly to a bank of sinusoidal features.
 
 The key properties this provides:
 
-- **Uniqueness:** No two positions have the same encoding.
+- **Position signal:** Across the intended finite context, the frequency bank is designed to make positions distinguishable; global uniqueness for every possible real or integer position is not guaranteed by a simple slogan.
 - **Bounded values:** sin and cos are always in [-1, 1].
-- **Relative position:** The encoding of position p+k can be expressed as a linear function of the encoding at position p. The model can learn to attend to relative positions.
+- **Relative displacement structure:** For each sine/cosine pair, angle-addition identities express the encoding at `p+k` as a rotation of the encoding at `p` whose coefficients depend on `k`. This makes relative offsets accessible to learned linear operations; it does not guarantee that attention will learn or use them.
 
 ### Connection to CNNs
 
-A convolution layer applies a learned filter (kernel) to the input by sliding it across the signal or image. Mathematically, this is the convolution operation.
+A convolution layer applies a learned kernel while sliding it across a signal or image. Most deep-learning APIs actually compute **cross-correlation** (the kernel is not reversed). The distinction rarely affects learning because the kernel is learned, but the standard convolution theorem applies directly to mathematical convolution; cross-correlation uses a conjugation or reversed kernel in the corresponding frequency expression.
 
 By the convolution theorem, this is equivalent to:
 1. FFT the input
@@ -231,15 +250,15 @@ By the convolution theorem, this is equivalent to:
 3. Multiply in frequency domain
 4. IFFT the result
 
-Standard CNN implementations use direct convolution (faster for small 3x3 kernels). But for large kernels or global convolution, FFT-based approaches are significantly faster. Some architectures (like FNet) replace attention entirely with FFT, achieving competitive accuracy with O(N log N) instead of O(N^2) complexity.
+Standard CNN implementations generally favor highly optimized direct or tiled methods for small kernels such as `3 x 3`. FFT-based methods can win for sufficiently large kernels or spatial sizes, but padding, transforms, memory traffic, and batch shape determine the crossover. FNet is a separate transformer-style example: it replaces self-attention sublayers with unparameterized Fourier mixing and reported competitive results on some benchmarks. That does not mean an FFT is universally a drop-in replacement for attention.
 
 ### Spectrograms and the Short-Time Fourier Transform
 
 A single FFT gives you the frequency content of the entire signal, but tells you nothing about when those frequencies occur. A chirp (a signal whose frequency increases over time) and a chord (all frequencies present simultaneously) can have the same magnitude spectrum.
 
-The Short-Time Fourier Transform (STFT) solves this by computing FFTs on overlapping windows of the signal. The result is a spectrogram: a 2D representation with time on one axis and frequency on the other. The intensity at each point shows the energy at that frequency at that time.
+The Short-Time Fourier Transform (STFT) solves this by computing FFTs on overlapping, windowed frames. Its output is complex and retains local magnitude and phase. A **spectrogram** usually means the magnitude squared (sometimes magnitude) of that STFT: time on one axis, frequency on the other, and intensity showing local spectral strength.
 
-```
+```text
 STFT procedure:
 1. Choose a window size (e.g., 1024 samples)
 2. Choose a hop size (e.g., 256 samples -- 75% overlap)
@@ -250,30 +269,32 @@ STFT procedure:
    d. Store the magnitude spectrum as one column of the spectrogram
 ```
 
-Spectrograms are the standard input representation for audio ML models. Speech recognition models (Whisper, DeepSpeech) operate on mel-spectrograms -- spectrograms with frequencies mapped to the mel scale, which better matches human pitch perception.
+Window size controls the STFT tradeoff: longer frames improve frequency discrimination but blur when events happen; shorter frames improve time localization but broaden frequency peaks. Hop size controls how densely frames are sampled and, together with the window, affects whether inverse STFT reconstruction is possible.
+
+Spectrogram-derived features are common inputs to audio ML models, but not universal. Whisper, for example, uses log-mel spectrograms. A mel filter bank pools FFT-bin energy into perceptually motivated, nonuniform frequency bands; taking a logarithm compresses dynamic range.
 
 ### Aliasing
 
-If a signal contains frequencies above fs/2 (the Nyquist frequency), sampling at rate fs will create aliased copies. A 90 Hz signal sampled at 100 Hz looks identical to a 10 Hz signal. There is no way to distinguish them from the samples alone.
+If a continuous signal contains frequencies above `fs/2`, sampling at rate `fs` can fold them into lower frequencies. The value exactly at `fs/2` is the special Nyquist boundary and has only one alternating sample pattern. More generally, continuous frequencies separated by integer multiples of `fs` produce the same sampled complex exponential; for real cosines, reflection around multiples of `fs` also creates ambiguity. A 90 Hz cosine sampled at 100 Hz therefore has the same samples as a 10 Hz cosine.
 
-```
+```text
 Example:
-  True signal: 90 Hz sine wave
+  True signal: 90 Hz cosine wave
   Sampling rate: 100 Hz
   Apparent frequency: 100 - 90 = 10 Hz
 
-  The samples from the 90 Hz signal at 100 Hz sampling rate
-  are identical to the samples from a 10 Hz signal.
+  The samples from the 90 Hz cosine at 100 Hz sampling rate
+  are identical to the samples from a 10 Hz cosine.
   No amount of math can recover the original 90 Hz.
 ```
 
-This is why analog-to-digital converters include anti-aliasing filters that remove frequencies above Nyquist before sampling. In ML, aliasing appears when downsampling feature maps without proper low-pass filtering -- some architectures address this with anti-aliased pooling layers.
+This is why analog-to-digital converters use an analog low-pass anti-aliasing filter before sampling. In ML, subsampling signals or feature maps can similarly alias high spatial or temporal frequencies unless filtering occurs first; anti-aliased downsampling methods make that tradeoff explicit.
 
 ### Zero-padding does not increase resolution
 
-A common misconception: zero-padding a signal before FFT improves frequency resolution. It does not. Zero-padding interpolates between existing frequency bins, giving you a smoother-looking spectrum. But it cannot reveal frequency detail that was not present in the original samples.
+A common misconception is that zero-padding a signal before an FFT improves its ability to resolve two nearby tones. It does not. Zero-padding samples the same finite-record discrete-time Fourier transform on a denser frequency grid, producing a smoother spectrum and enabling more precise interpolation of an isolated peak. It cannot create the missing observation time needed to separate unresolved components.
 
-True frequency resolution depends only on the observation time T = N / fs. To resolve two frequencies separated by delta_f, you need at least T = 1 / delta_f seconds of data. No amount of zero-padding changes this fundamental limit.
+The natural bin spacing is `1/T`, where `T = N/fs`. The rule `T approximately 1/delta_f` is a useful scale, not a universal resolution guarantee: window choice, amplitudes, noise, and the estimator also matter. No amount of zero-padding changes the underlying record length.
 
 ```figure
 fourier-synthesis
@@ -325,11 +346,13 @@ def idft(X):
 
 ### Step 3: FFT (Cooley-Tukey)
 
-The recursive FFT requires power-of-2 length. Split into even and odd, recurse, combine with twiddle factors.
+The radix-2 fast path splits even and odd indices, recurses, and combines with twiddle factors. This teaching implementation falls back to the direct DFT whenever a recursive subproblem has odd length, so it returns correct results for other nonempty lengths but may lose the `O(N log N)` advantage. A production FFT uses more algorithms and careful numerical engineering.
 
 ```python
 def fft(x):
     N = len(x)
+    if N == 0:
+        return []
     if N <= 1:
         return [x[0] if isinstance(x[0], Complex) else Complex(x[0])]
     if N % 2 != 0:
@@ -374,45 +397,52 @@ def convolve_fft(x, h):
 
 ## Use It
 
-For real work, use numpy's FFT which is backed by highly optimized C libraries.
+For real work, use NumPy's optimized FFT implementation. For real-valued input, `rfft` returns only the nonnegative-frequency half, including Nyquist when `N` is even.
 
 ```python
 import numpy as np
 
-signal = np.sin(2 * np.pi * 5 * np.arange(256) / 256)
-spectrum = np.fft.fft(signal)
-freqs = np.fft.fftfreq(256, d=1/256)
+fs = 256
+signal = np.sin(2 * np.pi * 5 * np.arange(256) / fs)
+spectrum = np.fft.rfft(signal)
+freqs = np.fft.rfftfreq(len(signal), d=1/fs)
 
-power = np.abs(spectrum) ** 2
+raw_squared_magnitude = np.abs(spectrum) ** 2
 
-positive_freqs = freqs[:len(freqs)//2]
-positive_power = power[:len(power)//2]
+# Single-sided amplitude for this unwindowed real signal.
+amplitude = np.abs(spectrum) / len(signal)
+amplitude[1:-1] *= 2  # even N: do not double DC or Nyquist
 ```
 
-For windowing and more advanced spectral analysis:
+Windowing with NumPy:
 
 ```python
-from scipy.signal import windows, stft
-
-window = windows.hann(256)
+window = np.hanning(len(signal))
 windowed = signal * window
-spectrum = np.fft.fft(windowed)
+spectrum = np.fft.rfft(windowed)
 ```
 
-For convolution:
+For direct linear convolution:
 
 ```python
-from scipy.signal import fftconvolve
-
-result = fftconvolve(signal, kernel, mode='full')
+kernel = np.array([0.25, 0.5, 0.25])
+result = np.convolve(signal, kernel, mode="full")
 ```
 
-For spectrograms:
+Here is a minimal NumPy STFT. It returns complex coefficients; square their magnitudes only when a power-like spectrogram is what the model needs.
 
 ```python
-from scipy.signal import stft
+def stft_numpy(x, frame_size=256, hop_size=64):
+    if len(x) < frame_size:
+        x = np.pad(x, (0, frame_size - len(x)))
+    window = np.hanning(frame_size)
+    frames = []
+    for start in range(0, len(x) - frame_size + 1, hop_size):
+        frame = x[start:start + frame_size] * window
+        frames.append(np.fft.rfft(frame))
+    return np.stack(frames, axis=1)
 
-frequencies, times, Zxx = stft(signal, fs=sample_rate, nperseg=256)
+Zxx = stft_numpy(signal)
 spectrogram = np.abs(Zxx) ** 2
 ```
 
@@ -430,9 +460,9 @@ Run `code/fourier.py` to generate `outputs/prompt-spectral-analyzer.md`.
 
 3. **Convolution theorem proof by example.** Create signal x = [1, 2, 3, 4, 0, 0, 0, 0] and filter h = [1, 1, 1, 0, 0, 0, 0, 0]. Compute their circular convolution directly (nested loop). Then compute it via FFT (transform, multiply, inverse transform). Verify the results match. Now do linear convolution by zero-padding appropriately.
 
-4. **Windowing effects.** Create a signal that is the sum of two sine waves at 10 Hz and 12 Hz (very close). Sample at 128 Hz for 1 second. Compute the power spectrum with no window, Hann window, and Hamming window. Which window makes it easiest to distinguish the two peaks? Why?
+4. **Windowing effects.** Create a signal that is the sum of two sine waves at 10 Hz and 12 Hz, sampled at 128 Hz for 1 second. Repeat after shifting the tones off the DFT-bin centers (for example, 10.3 Hz and 12.3 Hz). Compare rectangular, Hann, and Hamming windows. Discuss the tradeoff between leakage suppression and main-lobe width instead of assuming one window must always separate the peaks best.
 
-5. **Positional encoding analysis.** Generate the sinusoidal positional encodings for d_model = 128 and max_pos = 512. For each pair of positions (p1, p2), compute the dot product of their encodings. Show that the dot product depends only on |p1 - p2|, not on the absolute positions. What happens to the dot product as the distance increases?
+5. **Positional encoding analysis.** Generate sinusoidal positional encodings for `d_model = 128` and `max_pos = 512`. Use the cosine angle-difference identity to explain why their dot product depends on displacement, then verify numerically that pairs with the same `|p1-p2|` match up to floating-point error. Plot the result against displacement: does it decay monotonically, or oscillate because it is a sum of cosines?
 
 ## Key Terms
 
@@ -441,15 +471,15 @@ Run `code/fourier.py` to generate `outputs/prompt-spectral-analyzer.md`.
 | DFT (Discrete Fourier Transform) | Converts N time-domain samples into N frequency-domain coefficients. Each coefficient is the correlation with a complex sinusoid at that frequency |
 | FFT (Fast Fourier Transform) | An O(N log N) algorithm to compute the DFT. The Cooley-Tukey algorithm splits even/odd indices recursively |
 | Inverse DFT | Reconstructs the time-domain signal from frequency coefficients. Same formula as DFT with flipped exponent sign and 1/N scaling |
-| Frequency bin | Each index k in the DFT output represents frequency k*fs/N Hz. The "bin" is the discrete frequency slot |
+| Frequency bin | Index `k` in the DFT output. For upper bins, signed frequency is `(k-N)fs/N`, not `k fs/N` interpreted as a new positive frequency |
 | DC component | X[0], the zero-frequency coefficient. Proportional to the signal mean |
-| Nyquist frequency | fs/2, the maximum frequency representable at sampling rate fs. Frequencies above this alias |
-| Power spectrum | \|X[k]\|^2, the squared magnitude of each frequency coefficient. Shows energy distribution across frequencies |
-| Phase spectrum | angle(X[k]), the phase offset of each frequency component. Often ignored in analysis |
+| Nyquist frequency | `fs/2`, the boundary of the unaliased frequency interval at sampling rate `fs`; content above it folds into aliases |
+| Power spectrum | A squared-magnitude spectrum with a stated normalization; raw `\|X[k]\|^2` alone depends on DFT length and convention |
+| Phase spectrum | `angle(X[k])`, the phase of each frequency coefficient; necessary for exact waveform reconstruction |
 | Spectral leakage | Spurious frequency content caused by treating a non-periodic signal as periodic. Reduced by windowing |
 | Window function | A tapering function (Hann, Hamming, Blackman) applied before DFT to reduce spectral leakage |
 | Twiddle factor | The complex exponential e^(-2*pi*i*k/N) used to combine sub-DFTs in the FFT butterfly computation |
-| Convolution theorem | Convolution in time domain equals pointwise multiplication in frequency domain. Fundamental to signal processing and CNNs |
+| Convolution theorem | Circular convolution maps to pointwise DFT multiplication; padding makes it compute linear convolution. Scaling follows the chosen DFT convention |
 | Circular convolution | Convolution where the signal wraps around. This is what the DFT naturally computes |
 | Linear convolution | Standard convolution without wraparound. Achieved by zero-padding before DFT |
 | Parseval's theorem | Total energy is preserved through the Fourier transform. sum \|x[n]\|^2 = (1/N) sum \|X[k]\|^2 |
