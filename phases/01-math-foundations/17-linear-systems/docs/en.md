@@ -3,7 +3,7 @@
 > Solving Ax = b is the oldest problem in mathematics that still runs your neural network.
 
 **Type:** Build
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lessons 01 (Linear Algebra Intuition), 02 (Vectors & Matrices), 03 (Matrix Transformations)
 **Time:** ~120 minutes
 
@@ -16,19 +16,19 @@
 
 ## The Problem
 
-Every time you train a linear regression, you solve a linear system. Every time you compute a least-squares fit, you solve a linear system. Every time a neural network layer computes `y = Wx + b`, it is evaluating one side of a linear system. When you add regularization, you modify the system. When you use Gaussian processes, you factor a matrix. When you invert a covariance matrix for Mahalanobis distance, you solve a linear system.
+Closed-form linear regression and least-squares fitting reduce to linear systems; iterative training methods seek the same optimum without necessarily forming or directly solving the normal equations. A neural layer computing `y = Wx + b` applies a linear map but does not, by itself, solve for an unknown. Regularization changes the system being optimized. Exact Gaussian-process inference factors a kernel matrix, and Mahalanobis distance is best computed by solving with a covariance matrix rather than explicitly inverting it.
 
 The equation Ax = b appears everywhere. A is a matrix of known coefficients. b is a vector of known outputs. x is the vector of unknowns you want to find. In linear regression, A is your data matrix, b is your target vector, and x is the weight vector. The entire model reduces to: find x such that Ax is as close to b as possible.
 
-This lesson builds every major method for solving that equation from scratch. You will understand why some methods are fast and others are stable, why some work only for square systems and others handle overdetermined ones, and why the condition number of your matrix determines whether your answer means anything at all.
+This lesson builds the main direct and iterative methods for this setting from scratch. You will understand why some methods are fast and others are stable, why some work only for square systems and others handle overdetermined ones, and how the condition number bounds the sensitivity of an answer to perturbations.
 
 ## The Concept
 
 ### What Ax = b means geometrically
 
-A system of linear equations has a geometric interpretation. Each equation defines a hyperplane. The solution is the point (or set of points) where all hyperplanes intersect.
+A system of linear equations has two complementary geometric interpretations. In the **row picture**, each equation defines a hyperplane in the space of unknowns, and a solution is a point shared by every hyperplane. In the **column picture**, the matrix maps an input vector `x` to an output vector `b`; solving asks which input lands on `b`.
 
-```
+```text
 2x + y = 5          Two lines in 2D.
 x - y  = 1          They intersect at x=2, y=1.
 ```
@@ -54,7 +54,13 @@ graph TD
     end
 ```
 
-In matrix form, "one solution" means A is invertible. "No solution" means the system is inconsistent. "Infinite solutions" means A has a null space. Most ML problems fall in the "no exact solution" category because you have more equations (data points) than unknowns (parameters). That is where least squares comes in.
+For a **square** matrix, one solution for every `b` is equivalent to `A` being invertible. More generally, the possibilities depend on both the null space and whether `b` lies in the column space of `A`:
+
+- If `b` is in the column space and the null space contains only zero, the solution is unique.
+- If `b` is outside the column space, the system is inconsistent and has no exact solution.
+- If `b` is in the column space and the null space contains a nonzero vector, there are infinitely many solutions: adding any null-space vector leaves `Ax` unchanged.
+
+Having more equations than unknowns makes an exact solution less likely, not impossible. In ML, noisy targets usually place `b` outside the column space, so least squares finds the closest attainable output.
 
 ### Column picture vs row picture
 
@@ -64,7 +70,7 @@ There are two ways to read Ax = b.
 
 **Column picture.** Each column of A is a vector. The question becomes: what linear combination of the columns of A produces b?
 
-```
+```text
 A = | 2  1 |    b = | 5 |
     | 1 -1 |        | 1 |
 
@@ -75,7 +81,7 @@ Column picture: find x1, x2 such that:
   2 * [2, 1] + 1 * [1, -1] = [4+1, 2-1] = [5, 1]   check.
 ```
 
-The column picture is more fundamental. If b lies in the column space of A, the system has a solution. If b does not, you find the closest point in the column space. That closest point is the least-squares solution.
+The column space is the set of every output `Ax` that the matrix can produce. If `b` lies in it, the system has an exact solution. If not, least squares chooses `x` so that `Ax` is the orthogonal projection of `b` onto the column space. It is the projected vector `Ax`, not necessarily `x` itself, that is unique when columns are dependent.
 
 ### Gaussian elimination
 
@@ -83,7 +89,7 @@ Gaussian elimination transforms Ax = b into an upper triangular system Ux = c th
 
 The algorithm:
 
-```
+```text
 1. For each column k (the pivot column):
    a. Find the largest entry in column k at or below row k (partial pivoting).
    b. Swap that row with row k.
@@ -95,7 +101,9 @@ The algorithm:
 
 Example:
 
-```
+The arithmetic below shows the row operations without pivoting. A partial-pivoting implementation would first swap the first two rows because `4` is the largest-magnitude candidate in column 1; the exact solution is unchanged, but the numerical path is safer.
+
+```text
 Original:
 | 2  1  1 | 8 |       R2 = R2 - (2)R1     | 2  1   1 |  8 |
 | 4  3  3 |20 |  -->  R3 = R3 - (1)R1 --> | 0  1   1 |  4 |
@@ -111,13 +119,13 @@ Back substitute:
   2*x1 + 2 + 2 = 8 --> x1 = 2
 ```
 
-Gaussian elimination costs O(n^3) operations. For a 1000x1000 system, that is about a billion floating-point operations. Fast, but you can do better if you need to solve multiple systems with the same A.
+Gaussian elimination for a dense `n x n` matrix costs on the order of `n^3` operations. A `1000 x 1000` solve therefore takes hundreds of millions of arithmetic operations, depending on what is counted. For multiple right-hand sides with the same `A`, save the factorization instead of repeating elimination.
 
 ### Partial pivoting: why it matters
 
 Without pivoting, Gaussian elimination can fail or produce garbage. If a pivot element is zero, you divide by zero. If it is small, you amplify rounding errors.
 
-```
+```text
 Bad pivot:                       With partial pivoting:
 | 0.001  1 | 1.001 |            Swap rows first:
 | 1      1 | 2     |            | 1      1 | 2     |
@@ -132,13 +140,13 @@ x1 = (1.001 - 1)/0.001          x1 = (2 - 1)/1 = 1.000 (correct)
    = 0.001/0.001 = 1.000        Stable because the multiplier is small.
 ```
 
-In floating-point arithmetic with limited precision, the unpivoted version can lose significant digits. Partial pivoting always selects the largest available pivot to minimize error amplification.
+In floating-point arithmetic, the unpivoted version can lose significant digits. Partial pivoting selects the largest-magnitude candidate **in the current column**, keeping each elimination multiplier at most one. This is highly reliable in practice, but it is not an absolute stability guarantee: rare matrices exhibit large growth, and badly scaled or ill-conditioned systems may still require scaling, complete pivoting, or a different factorization. Pivoting stabilizes the algorithm; it cannot repair an inherently sensitive problem.
 
 ### LU decomposition
 
 LU decomposition factors A into a lower triangular matrix L and an upper triangular matrix U: A = LU. The L matrix stores the multipliers from Gaussian elimination. The U matrix is the result of elimination.
 
-```
+```text
 A = L @ U
 
 | 2  1  1 |   | 1  0  0 |   | 2  1   1 |
@@ -148,7 +156,7 @@ A = L @ U
 
 Why factor instead of just eliminating? Because once you have L and U, solving Ax = b for any new b costs only O(n^2):
 
-```
+```text
 Ax = b
 LUx = b
 Let y = Ux:
@@ -156,31 +164,33 @@ Let y = Ux:
   Ux = y    (back substitution, O(n^2))
 ```
 
-The O(n^3) cost is paid once during factorization. Every subsequent solve is O(n^2). If you need to solve 1000 systems with the same A but different b vectors, LU saves a factor of 1000/3 in total work.
+The `O(n^3)` cost is paid once during factorization. Every subsequent dense triangular solve is `O(n^2)`. For many right-hand sides, this replaces repeated cubic factorizations with one factorization plus inexpensive quadratic solves; the exact speedup depends on both matrix size and number of right-hand sides.
 
-With partial pivoting, you get PA = LU where P is a permutation matrix recording the row swaps.
+With partial pivoting, the correct factorization is `PA = LU`, where `P` records row swaps. Consequently, solving `Ax = b` means solving `Ly = Pb` followed by `Ux = y`; omitting `P` solves a different system.
 
 ### QR decomposition
 
-QR decomposition factors A into an orthogonal matrix Q and an upper triangular matrix R: A = QR.
+QR decomposition factors `A` into a matrix `Q` with orthonormal columns and an upper triangular (or upper trapezoidal) matrix `R`: `A = QR`.
 
-An orthogonal matrix has the property Q^T Q = I. Its columns are orthonormal vectors. Multiplying by Q preserves lengths and angles.
+A square orthogonal matrix has `Q^T Q = QQ^T = I` and preserves lengths and angles. A reduced rectangular `Q` has orthonormal columns and preserves lengths when mapping coefficient vectors into its column space, but it is not an orthogonal matrix in the square-matrix sense.
 
-```
+```text
 A = Q @ R
 
 Q has orthonormal columns: Q^T Q = I
 R is upper triangular
 
-To solve Ax = b:
+For a square nonsingular system:
   QRx = b
   Rx = Q^T b    (just multiply by Q^T, no inversion needed)
   Back substitute to get x.
 ```
 
-QR is numerically more stable than LU for solving least-squares problems. The Gram-Schmidt process builds Q column by column:
+For a tall `m x n` matrix with `m >= n`, reduced QR has `Q` of shape `m x n` and `R` of shape `n x n`; `Q^T Q = I_n`, but generally `QQ^T != I_m`. If `A` has full column rank, the least-squares solution satisfies `Rx = Q^T b`. QR avoids forming `A^T A` and is therefore much safer than the normal equations.
 
-```
+Gram-Schmidt explains the geometry by building `Q` column by column:
+
+```text
 Given columns a1, a2, ... of A:
 
 q1 = a1 / ||a1||
@@ -196,11 +206,13 @@ R[i][j] = qi . aj    for i <= j
 
 Each step removes the component along all previous q vectors, leaving only the new orthogonal direction.
 
+This formula is **classical Gram-Schmidt**, which can lose orthogonality when columns are nearly dependent. Modified Gram-Schmidt is better, while production QR routines usually use Householder reflections for stronger numerical stability.
+
 ### Cholesky decomposition
 
 When A is symmetric (A = A^T) and positive definite (all eigenvalues positive), you can factor it as A = L L^T where L is lower triangular. This is the Cholesky decomposition.
 
-```
+```text
 A = L @ L^T
 
 | 4  2 |   | 2  0 |   | 2  1 |
@@ -210,20 +222,20 @@ L[i][i] = sqrt(A[i][i] - sum(L[i][k]^2 for k < i))
 L[i][j] = (A[i][j] - sum(L[i][k]*L[j][k] for k < j)) / L[j][j]    for i > j
 ```
 
-Cholesky is twice as fast as LU and requires half the storage. It only works for symmetric positive definite matrices, but those show up constantly:
+Cholesky uses about half the leading-order arithmetic of dense LU and stores only one triangular factor. It succeeds only when the matrix is symmetric positive definite (SPD), meaning `z^T A z > 0` for every nonzero vector `z`:
 
-- Covariance matrices are symmetric positive semi-definite (positive definite with regularization).
-- The kernel matrix in Gaussian processes is symmetric positive definite.
-- The Hessian of a convex function at a minimum is symmetric positive definite.
+- Covariance matrices are symmetric positive semidefinite; they may be singular. Adding a positive diagonal term can make them positive definite.
+- Kernel Gram matrices are positive semidefinite and become positive definite only under additional conditions; Gaussian-process implementations commonly add diagonal noise or jitter.
+- The Hessian of a twice-differentiable convex function is positive semidefinite. Strict positive definiteness requires stronger curvature assumptions.
 - A^T A is always symmetric positive semi-definite.
 
 In Gaussian processes, you factor the kernel matrix K with Cholesky, then solve K alpha = y to get the predictive mean. The Cholesky factor also gives you the log-determinant for the marginal likelihood: log det(K) = 2 * sum(log(diag(L))).
 
 ### Least squares: when Ax = b has no exact solution
 
-If A is m x n with m > n (more equations than unknowns), the system is overdetermined. There is no exact solution. Instead, you minimize the squared error:
+If `A` is `m x n` with `m > n`, the system is overdetermined. An exact solution can exist, but noisy data usually make it inconsistent. Least squares works in either case by minimizing the squared residual:
 
-```
+```text
 minimize ||Ax - b||^2
 
 This is the sum of squared residuals:
@@ -232,13 +244,15 @@ This is the sum of squared residuals:
 
 The minimizer satisfies the normal equations:
 
-```
+```text
 A^T A x = A^T b
 ```
 
+Geometrically, the residual `r = b - Ax` is perpendicular to every column of `A`, so `A^T r = 0`; rearranging gives the normal equations. The minimizer `x` is unique only when `A` has full column rank. Otherwise many coefficient vectors can produce the same closest point.
+
 Derivation: expand ||Ax - b||^2 = (Ax - b)^T (Ax - b) = x^T A^T A x - 2 x^T A^T b + b^T b. Take the gradient with respect to x, set it to zero: 2 A^T A x - 2 A^T b = 0.
 
-```
+```text
 Original system (overdetermined, 4 equations, 2 unknowns):
 | 1  1 |         | 3 |
 | 1  2 | x     = | 5 |       No exact x satisfies all 4 equations.
@@ -249,7 +263,7 @@ Normal equations:
 A^T A = | 4  10 |    A^T b = | 22 |
         | 10 30 |            | 63 |
 
-Solve: x = [1.5, 1.7]
+Solve: x = [1.5, 1.6]
 
 This is linear regression. x[0] is the intercept, x[1] is the slope.
 ```
@@ -258,27 +272,27 @@ This is linear regression. x[0] is the intercept, x[1] is the slope.
 
 The connection is exact. In linear regression, your data matrix X has one row per sample and one column per feature. Your target vector y has one entry per sample. The weight vector w satisfies:
 
-```
+```text
 X^T X w = X^T y
 w = (X^T X)^(-1) X^T y
 ```
 
-This is the closed-form solution to linear regression. Every call to `sklearn.linear_model.LinearRegression.fit()` computes this (or an equivalent via QR or SVD).
+The inverse formula is valid only when `X` has full column rank, and software should solve the system rather than explicitly construct an inverse. Production linear-regression routines generally use a QR-, SVD-, or least-squares solver instead of forming the inverse shown here.
 
 Add a regularization term lambda * I to the matrix and you get ridge regression:
 
-```
+```text
 (X^T X + lambda * I) w = X^T y
 w = (X^T X + lambda * I)^(-1) X^T y
 ```
 
-The regularization makes the matrix better conditioned (easier to invert accurately) and prevents overfitting by shrinking the weights toward zero. The matrix X^T X + lambda * I is always symmetric positive definite when lambda > 0, so you can use Cholesky to solve it.
+For `lambda > 0`, regularizing every coefficient makes `X^T X + lambda I` symmetric positive definite, so Cholesky applies even if `X` is rank deficient. It improves conditioning and shrinks weights, which can reduce variance. In practice, an intercept is often excluded from the penalty; the resulting penalty matrix is not simply `lambda I`.
 
 ### Pseudoinverse (Moore-Penrose)
 
 The pseudoinverse A+ generalizes matrix inversion to non-square and singular matrices. For any matrix A:
 
-```
+```text
 x = A+ b
 
 where A+ = V Sigma+ U^T    (computed via SVD)
@@ -286,7 +300,7 @@ where A+ = V Sigma+ U^T    (computed via SVD)
 
 Sigma+ is formed by taking the reciprocal of each nonzero singular value and transposing the result. If A = U Sigma V^T, then A+ = V Sigma+ U^T.
 
-```
+```text
 A = U Sigma V^T        (SVD)
 
 Sigma = | 5  0 |       Sigma+ = | 1/5  0  0 |
@@ -296,38 +310,35 @@ Sigma = | 5  0 |       Sigma+ = | 1/5  0  0 |
 A+ = V Sigma+ U^T
 ```
 
-The pseudoinverse gives the minimum-norm least-squares solution. If the system has:
+The pseudoinverse gives the unique minimum-Euclidean-norm vector among all least-squares minimizers. If the system has:
 - One solution: A+ b gives it.
 - No solution: A+ b gives the least-squares solution.
 - Infinite solutions: A+ b gives the one with the smallest ||x||.
 
-NumPy's `np.linalg.lstsq` and `np.linalg.pinv` both use the SVD internally.
+`np.linalg.pinv` computes the pseudoinverse from an SVD and discards singular values below a tolerance. `np.linalg.lstsq` delegates to a LAPACK least-squares driver; its exact numerical route is an implementation detail, so use its documented rank and cutoff behavior rather than assuming a literal inverse.
 
 ### Condition number
 
-The condition number measures how sensitive the solution is to small changes in the input. For a matrix A, the condition number is:
+The condition number measures worst-case sensitivity to small relative perturbations. It depends on the chosen norm. In the matrix 2-norm, for a nonsingular square matrix:
 
-```
+```text
 kappa(A) = ||A|| * ||A^(-1)|| = sigma_max / sigma_min
 ```
 
 where sigma_max and sigma_min are the largest and smallest singular values.
 
-```
+```text
 Well-conditioned (kappa ~ 1):        Ill-conditioned (kappa ~ 10^15):
-Small change in b -->                Small change in b -->
-small change in x                    huge change in x
+Small change in b -->                Some small changes in b -->
+small change in x                    potentially huge change in x
 
 | 2  0 |   kappa = 2/1 = 2          | 1   1          |   kappa ~ 10^15
-| 0  1 |   safe to solve            | 1   1+10^(-15) |   solution is garbage
+| 0  1 |   modest sensitivity       | 1   1+10^(-15) |   answer may be unreliable
 ```
 
-Rules of thumb:
-- kappa < 100: safe, solution is accurate.
-- kappa ~ 10^k: you lose about k digits of precision from your floating-point arithmetic.
-- kappa ~ 10^16 (for float64): the solution is meaningless. The matrix is effectively singular.
+For rectangular full-rank matrices, the 2-norm condition number is still `sigma_max / sigma_min`; it is infinite when the relevant smallest singular value is zero. A condition number near `10^k` means that **in the worst case** up to roughly `k` decimal digits may be lost. There is no universal threshold such as `kappa < 100`: acceptable sensitivity depends on data uncertainty, scaling, algorithm, precision, and required accuracy.
 
-In ML, ill-conditioning happens when features are nearly collinear. Regularization (adding lambda * I) improves the condition number from sigma_max / sigma_min to (sigma_max + lambda) / (sigma_min + lambda).
+In ML, ill-conditioning often happens when feature columns are nearly collinear or badly scaled. Forming the normal equations squares the 2-norm condition number: `kappa_2(X^T X) = kappa_2(X)^2` for full-column-rank `X`. Ridge changes the eigenvalues of `X^T X` from `sigma_i^2` to `sigma_i^2 + lambda`, so its condition number becomes `(sigma_max^2 + lambda) / (sigma_min^2 + lambda)` when every coefficient is penalized.
 
 ### Iterative methods: conjugate gradient
 
@@ -335,7 +346,7 @@ For very large sparse systems (millions of unknowns), direct methods like LU or 
 
 Conjugate gradient (CG) solves Ax = b when A is symmetric positive definite. It finds the exact solution in at most n iterations (in exact arithmetic), but typically converges much faster if the eigenvalues of A are clustered.
 
-```
+```text
 Algorithm sketch:
   x0 = initial guess (often zero)
   r0 = b - A x0           (residual)
@@ -350,7 +361,7 @@ Algorithm sketch:
     if ||r_{k+1}|| < tolerance: stop
 ```
 
-CG is used in:
+CG requires `A` itself to be SPD; symmetry alone is not enough. In floating-point arithmetic it may take more than `n` iterations or stagnate, so implementations stop by a relative residual criterion and commonly use a preconditioner. CG is used in:
 - Large-scale optimization (Newton-CG method)
 - Solving PDE discretizations
 - Kernel methods where the kernel matrix is too large to factor
@@ -362,29 +373,29 @@ The convergence rate depends on the condition number. Better conditioned systems
 
 | Method | Requirements | Cost | Use case |
 |--------|-------------|------|----------|
-| Gaussian elimination | Square, nonsingular A | O(n^3) | One-off solve of a square system |
-| LU decomposition | Square, nonsingular A | O(n^3) factor + O(n^2) solve | Multiple solves with the same A |
-| QR decomposition | Any A (m >= n) | O(mn^2) | Least squares, numerically stable |
+| Gaussian elimination | Square `A`; detects singular/inconsistent cases if implemented fully | `O(n^3)` | One-off dense square solve |
+| LU decomposition | Square `A`; pivoted LU for general dense matrices | `O(n^3)` factor + `O(n^2)` per right-hand side | Repeated dense solves with the same `A` |
+| QR decomposition | Usually `m >= n`; full-column-rank triangular solve | `O(mn^2)` | Stable full-rank least squares without forming `A^T A` |
 | Cholesky | Symmetric positive definite A | O(n^3/3) | Covariance matrices, Gaussian processes, ridge regression |
-| Normal equations | Overdetermined (m > n) | O(mn^2 + n^3) | Linear regression (small n) |
-| SVD / pseudoinverse | Any A | O(mn^2) | Rank-deficient systems, minimum-norm solutions |
-| Conjugate gradient | Symmetric positive definite, sparse A | O(n * k * nnz) | Large sparse systems, k = iterations |
+| Normal equations | `m >= n`, preferably well-conditioned and full column rank | `O(mn^2 + n^3)` | Small, well-conditioned least squares; condition number is squared |
+| SVD / pseudoinverse | Any `A` | About `O(mn min(m,n))` | Rank-deficient systems, diagnostics, minimum-norm solutions |
+| Conjugate gradient | SPD `A`, most useful when sparse or matrix-free | `O(k * nnz(A))` for sparse `A` | Large SPD systems, where `k` is the iteration count |
 
 ### Connection to ML
 
 Every method in this lesson appears in production ML:
 
-**Linear regression.** The closed-form solution solves the normal equations X^T X w = X^T y. This is done via Cholesky (if n is small) or QR (if numerical stability matters) or SVD (if the matrix might be rank-deficient).
+**Linear regression.** The least-squares optimum satisfies `X^T X w = X^T y`, but robust implementations usually solve the original least-squares problem with QR or SVD. Cholesky on the normal equations can be efficient for small, well-conditioned, full-column-rank problems; SVD is appropriate when rank may be deficient.
 
-**Ridge regression.** Adds lambda * I to X^T X. The regularized system (X^T X + lambda * I) w = X^T y is always solvable via Cholesky because X^T X + lambda * I is symmetric positive definite for lambda > 0.
+**Ridge regression.** When every coefficient is penalized, it adds `lambda I` to `X^T X`. For `lambda > 0`, the resulting matrix is SPD and can be solved by Cholesky. If an intercept is left unpenalized, check the resulting system rather than assuming the same formula.
 
 **Gaussian processes.** The predictive mean requires solving K alpha = y where K is the kernel matrix. Cholesky factorization of K is the standard approach. The log marginal likelihood uses log det(K) = 2 sum(log(diag(L))).
 
-**Neural network initialization.** Orthogonal initialization uses QR decomposition to create weight matrices whose columns are orthonormal. This prevents signal collapse in deep networks.
+**Neural network initialization.** Orthogonal initialization can use QR decomposition to create a matrix with orthonormal rows or columns, depending on its shape. It helps preserve signal scale at initialization, though nonlinearities and later training still affect signal propagation.
 
-**Preconditioning.** Large-scale optimizers use incomplete Cholesky or incomplete LU as preconditioners for conjugate gradient solvers.
+**Preconditioning.** CG requires an SPD preconditioner; incomplete Cholesky is a common choice. Incomplete LU is widely used with other Krylov solvers, but a generic ILU factorization does not automatically satisfy CG's symmetry and definiteness requirements.
 
-**Feature engineering.** The condition number of X^T X tells you if your features are collinear. If kappa is large, drop features or add regularization.
+**Feature engineering.** The singular values or condition number of `X` reveal near-collinearity without the extra squaring caused by `X^T X`. If conditioning is poor, rescale features, remove redundant directions, use a rank-revealing solver, or regularize.
 
 ```figure
 linear-system-conditioning
@@ -435,6 +446,9 @@ def lu_decompose(A):
             P[[k, max_row]] = P[[max_row, k]]
             if k > 0:
                 L[[k, max_row], :k] = L[[max_row, k], :k]
+
+        if abs(U[k, k]) < 1e-12:
+            raise ValueError(f"Matrix is singular or nearly singular at pivot {k}")
 
         for i in range(k + 1, n):
             L[i, k] = U[i, k] / U[k, k]
@@ -504,7 +518,7 @@ def ridge_regression(A, b, lam):
 ```python
 def condition_number(A):
     U, S, Vt = np.linalg.svd(A)
-    return S[0] / S[-1]
+    return np.inf if S[-1] == 0 else S[0] / S[-1]
 ```
 
 ## Use It
@@ -529,17 +543,17 @@ print(f"Max difference: {np.max(np.abs(w_ols - w_np)):.2e}")
 w_ridge = ridge_regression(X, y, lam=1.0)
 print(f"Ridge weights (ours):  {w_ridge}")
 
-from sklearn.linear_model import Ridge
-ridge_sk = Ridge(alpha=1.0, fit_intercept=False)
-ridge_sk.fit(X, y)
-print(f"Ridge weights (sklearn): {ridge_sk.coef_}")
+# NumPy production equivalent: solve the regularized SPD system directly.
+penalty = np.eye(X.shape[1])
+w_ridge_np = np.linalg.solve(X.T @ X + penalty, X.T @ y)
+print(f"Ridge weights (NumPy): {w_ridge_np}")
 ```
 
 ## Ship It
 
 This lesson produces:
 - `code/linear_systems.py` containing from-scratch implementations of Gaussian elimination, LU decomposition, Cholesky decomposition, least squares, and ridge regression
-- A working demonstration that normal equations and sklearn's LinearRegression produce the same weights
+- A working demonstration that the from-scratch solvers agree with NumPy's production linear-algebra routines
 
 ## Exercises
 
@@ -551,7 +565,7 @@ This lesson produces:
 
 4. Implement the conjugate gradient algorithm for a 100x100 random symmetric positive definite matrix. Count how many iterations it takes to converge to tolerance 1e-8. Compare with the theoretical maximum of n iterations.
 
-5. Time your Cholesky solver vs your LU solver vs `np.linalg.solve` on symmetric positive definite matrices of size 10, 50, 200, 500. Plot the results. Verify Cholesky is roughly 2x faster than LU.
+5. Time your Cholesky solver vs your LU solver vs `np.linalg.solve` on symmetric positive definite matrices of size 10, 50, 200, 500. Plot the results. Compare the wall-clock timings with the theoretical fact that Cholesky uses about half the leading-order arithmetic of LU; Python overhead and optimized library kernels need not produce a 2x timing ratio.
 
 ## Key Terms
 
@@ -559,17 +573,17 @@ This lesson produces:
 |------|----------------|----------------------|
 | Linear system | "Solve for x" | A set of linear equations Ax = b. Finding x means finding the input that produces output b under transformation A. |
 | Gaussian elimination | "Row reduce" | Systematically zero out entries below the diagonal using row operations, producing an upper triangular system solvable by back substitution. O(n^3). |
-| Partial pivoting | "Swap rows for stability" | Before eliminating in column k, swap the row with the largest absolute value in that column to the pivot position. Prevents division by small numbers. |
-| LU decomposition | "Factor into triangles" | Write A = LU where L is lower triangular (stores multipliers) and U is upper triangular (the eliminated matrix). Amortizes the O(n^3) cost over multiple solves. |
+| Partial pivoting | "Swap rows for stability" | Before eliminating in column k, swap the row with the largest absolute candidate in that column into the pivot position. Usually controls multiplier growth, but cannot fix ill-conditioning. |
+| LU decomposition | "Factor into triangles" | With pivoting, write `PA = LU`: `P` records row swaps, `L` stores multipliers, and `U` is upper triangular. Amortizes the `O(n^3)` factorization over multiple solves. |
 | QR decomposition | "Orthogonal factorization" | Write A = QR where Q has orthonormal columns and R is upper triangular. More stable than LU for least squares. |
-| Cholesky decomposition | "Square root of a matrix" | For symmetric positive definite A, write A = LL^T. Half the cost of LU. Used for covariance matrices, kernel matrices, and ridge regression. |
-| Least squares | "Best fit when exact is impossible" | Minimize the sum of squared residuals ||Ax - b||^2 when the system is overdetermined (more equations than unknowns). |
-| Normal equations | "The calculus shortcut" | A^T A x = A^T b. Setting the gradient of ||Ax - b||^2 to zero. This IS the closed-form solution to linear regression. |
+| Cholesky decomposition | "Square root of a matrix" | For SPD `A`, write `A = LL^T`. It uses about half the leading-order arithmetic of LU. Covariance and kernel matrices may need diagonal noise to become positive definite. |
+| Least squares | "Best fit when exact is impossible" | Minimize `||Ax - b||^2`. Geometrically, `Ax` is the projection of `b` onto the column space; the method also applies when an exact solution exists. |
+| Normal equations | "The calculus shortcut" | `A^T A x = A^T b` follows by setting the least-squares gradient to zero. Forming it squares the condition number, so QR or SVD is often safer. |
 | Pseudoinverse | "Inversion for non-square matrices" | A+ = V Sigma+ U^T via SVD. Gives the minimum-norm least-squares solution for any matrix, square or rectangular, singular or not. |
-| Condition number | "How trustworthy is this answer" | kappa = sigma_max / sigma_min. Measures sensitivity to input perturbations. Lose about log10(kappa) digits of precision. |
-| Ridge regression | "Regularized least squares" | Solve (X^T X + lambda I) w = X^T y. Adding lambda I improves conditioning and shrinks weights toward zero. Prevents overfitting. |
-| Conjugate gradient | "Iterative Ax=b for big matrices" | An iterative solver for symmetric positive definite systems. Converges in at most n steps. Practical for large sparse systems where factorization is too expensive. |
-| Overdetermined system | "More data than parameters" | m > n in an m-by-n system. No exact solution exists. Least squares finds the best approximation. This is every regression problem. |
+| Condition number | "How trustworthy is this answer" | In the 2-norm, `kappa = sigma_max / sigma_min`. It bounds worst-case relative sensitivity; digit loss is a worst-case estimate, not a guarantee. |
+| Ridge regression | "Regularized least squares" | Solve `(X^T X + lambda I)w = X^T y` when all coefficients are penalized. This improves conditioning and shrinks weights, which can reduce overfitting. |
+| Conjugate gradient | "Iterative Ax=b for big matrices" | An iterative solver for SPD systems. It converges in at most `n` steps only in exact arithmetic; finite precision, tolerance, conditioning, and preconditioning govern practical behavior. |
+| Overdetermined system | "More data than parameters" | `m > n` in an `m`-by-`n` system. An exact solution may exist, but noisy systems are often inconsistent, so least squares finds the best approximation. |
 | Back substitution | "Solve from the bottom up" | Given an upper triangular system, solve the last equation first, then substitute backward. O(n^2). |
 | Forward substitution | "Solve from the top down" | Given a lower triangular system, solve the first equation first, then substitute forward. O(n^2). Used in the L step of LU solves. |
 

@@ -3,7 +3,7 @@
 > Information theory measures surprise. Loss functions are built on it.
 
 **Type:** Learn
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lesson 06 (Probability)
 **Time:** ~60 minutes
 
@@ -16,9 +16,11 @@
 
 ## The Problem
 
-You call `CrossEntropyLoss()` in every classification model you train. You see "perplexity" in every language model paper. You read about KL divergence in VAEs, distillation, and RLHF. These are not disconnected concepts. They are all the same idea wearing different hats.
+You call `CrossEntropyLoss()` in classification models. You see "perplexity" in language-model papers. You read about KL divergence in VAEs, distillation, and RLHF. These are closely related uses of probabilistic scoring rather than disconnected formulas.
 
-Information theory gives you the language to reason about uncertainty, compression, and prediction. Claude Shannon invented it in 1948 to solve communication problems. Turns out, training a neural network is a communication problem: the model is trying to transmit the correct label through a noisy channel of learned weights.
+Information theory gives you the language to reason about uncertainty, compression, and prediction. Claude Shannon introduced its modern mathematical foundation in 1948 to solve communication problems. Neural-network training is not literally message transmission through learned weights, but classification losses borrow the same mathematics used to score probabilistic codes.
+
+Before the new vocabulary, recall three probability facts. A discrete random variable such as a class label can take outcomes \(x\), and its probability mass function \(p(x)\) assigns non-negative probabilities that sum to 1. An expected value is a probability-weighted average: \(\mathbb{E}[f(X)] = \sum_x p(x)f(x)\). Information theory applies that familiar average to the surprise of each outcome. Throughout this lesson, distributions are discrete; continuous variables require densities and slightly different entropy rules.
 
 This lesson builds every formula from scratch so you see where they come from and why they work.
 
@@ -28,15 +30,15 @@ This lesson builds every formula from scratch so you see where they come from an
 
 When something unlikely happens, it carries more information. A coin landing heads? Not surprising. A lottery win? Very surprising.
 
-The information content of an event with probability p is:
+The self-information (or surprise) of observing outcome \(x\) with probability \(p(x)\) is:
 
-```
+```text
 I(x) = -log(p(x))
 ```
 
-Using log base 2 gives you bits. Using natural log gives you nats. Same idea, different units.
+Using log base 2 gives bits. Using natural log gives nats. The outcome must have positive probability; as \(p(x)\) approaches 0, its surprise approaches infinity. The logarithm makes independent surprises add: if two independent events occur, \(-\log(p_1p_2)=-\log p_1-\log p_2\).
 
-```
+```text
 Event              Probability    Surprise (bits)
 Fair coin heads    0.5            1.0
 Rolling a 6        0.167          2.58
@@ -50,70 +52,76 @@ Certain events carry zero information. You already knew they would happen.
 
 Entropy is the expected surprise across all possible outcomes of a distribution.
 
-```
+```text
 H(P) = -sum( p(x) * log(p(x)) )  for all x
 ```
 
+This is exactly an expected value: \(H(P)=\mathbb{E}_{x\sim P}[I(x)]\). By convention, a zero-probability term contributes 0 because \(\lim_{p\to0^+}p\log p=0\).
+
 A fair coin has maximum entropy for a binary variable: 1 bit. A biased coin (99% heads) has low entropy: 0.08 bits. You already know what will happen, so each flip tells you almost nothing.
 
-```
+```text
 Fair coin:    H = -(0.5 * log2(0.5) + 0.5 * log2(0.5)) = 1.0 bit
 Biased coin:  H = -(0.99 * log2(0.99) + 0.01 * log2(0.01)) = 0.08 bits
 ```
 
-Entropy measures the irreducible uncertainty in a distribution. You cannot compress below it.
+Entropy measures uncertainty in a distribution. In Shannon's source-coding setting, it is the lower limit on the average number of bits per symbol for lossless coding, approached over long sequences; it is not a claim that every individual message uses exactly \(H(P)\) bits.
 
 ### Cross-Entropy (The Loss Function You Use Every Day)
 
 Cross-entropy measures the average surprise when you use distribution Q to encode events that actually come from distribution P.
 
-```
+```text
 H(P, Q) = -sum( p(x) * log(q(x)) )  for all x
 ```
 
-P is the true distribution (the labels). Q is your model's predictions. If Q matches P perfectly, cross-entropy equals entropy. Any mismatch makes it larger.
+\(P\) is the data-generating distribution and \(Q\) is the model distribution. Cross-entropy averages using \(P\), but scores each outcome using the probability assigned by \(Q\). If \(Q=P\), cross-entropy equals entropy; otherwise it is larger (assuming both are valid distributions over the same outcomes). If \(p(x)>0\) but \(q(x)=0\), the cross-entropy is infinite.
 
-In classification, P is a one-hot vector (the true class has probability 1, everything else 0). This simplifies cross-entropy to:
+For one observed classification example, we represent its target as a one-hot empirical distribution: the observed class has mass 1 and the others have mass 0. This simplifies that example's cross-entropy to:
 
-```
+```text
 H(P, Q) = -log(q(true_class))
 ```
 
-That is the entire cross-entropy loss formula for classification. Maximize the predicted probability of the correct class.
+The training loss averages this quantity across examples. Minimizing it raises the probability assigned to each observed correct class; it does not imply that the unknown population distribution itself is one-hot.
 
-### KL Divergence (Distance Between Distributions)
+### KL Divergence (Not a Distance)
 
 KL divergence measures how much extra surprise you get from using Q instead of P.
 
-```
+```text
 D_KL(P || Q) = sum( p(x) * log(p(x) / q(x)) )  for all x
              = H(P, Q) - H(P)
 ```
 
-Cross-entropy is entropy plus KL divergence. Since entropy of the true distribution is constant during training, minimizing cross-entropy is the same as minimizing KL divergence. You are pushing your model's distribution toward the true distribution.
+Cross-entropy is entropy plus KL divergence. When \(P\) is fixed, minimizing \(H(P,Q)\) over \(Q\) is therefore equivalent to minimizing the forward divergence \(D_{KL}(P\|Q)\). Again, if \(p(x)>0\) where \(q(x)=0\), this divergence is infinite.
 
-KL divergence is not symmetric: D_KL(P || Q) != D_KL(Q || P). It is not a true distance metric.
+KL divergence is non-negative, but it is not symmetric: \(D_{KL}(P\|Q)\neq D_{KL}(Q\|P)\) in general. It also does not obey the triangle inequality, so calling it a distance is misleading. The order matters: \(P\) supplies the outcomes being averaged, while \(Q\) supplies the model probabilities.
 
 ### Mutual Information
 
 Mutual information measures how much knowing one variable tells you about another.
 
-```
+For two variables, \(p(x,y)\) is their **joint distribution**: the probability that they take values \(x\) and \(y\) together. When \(p(x)>0\), \(p(y\mid x)=p(x,y)/p(x)\) is the **conditional distribution** after observing \(X=x\). The entropies of those distributions give the equivalent views below; the next two sections unpack them.
+
+```text
 I(X; Y) = H(X) - H(X|Y)
         = H(X) + H(Y) - H(X, Y)
 ```
 
-If X and Y are independent, mutual information is zero. Knowing one tells you nothing about the other. If they are perfectly correlated, mutual information equals the entropy of either variable.
+If \(X\) and \(Y\) are independent, mutual information is zero. If one variable determines the other, the shared information equals the entropy of the determined variable. It equals the entropy of both only when they determine each other, such as identical discrete variables.
 
-In feature selection, high mutual information between a feature and the target means the feature is useful. Low mutual information means it is noise.
+In feature selection, high estimated mutual information between a feature and the target suggests predictive signal. A low estimate does not prove a feature is noise: finite samples and poor discretization can hide dependence, and a feature may become useful only in combination with others.
 
 ### Conditional Entropy
 
 H(Y|X) measures how much uncertainty remains about Y after you observe X.
 
-```
+```text
 H(Y|X) = H(X,Y) - H(X)
 ```
+
+Here \(H(Y|X)\) averages the entropy of the conditional distributions \(p(y\mid x)\) over possible observed values of \(X\). It is one number, not the uncertainty for one particular observation.
 
 Two extremes:
 - If X completely determines Y, then H(Y|X) = 0. Knowing X eliminates all uncertainty about Y. Example: X = temperature in Celsius, Y = temperature in Fahrenheit.
@@ -121,31 +129,31 @@ Two extremes:
 
 Conditional entropy is always non-negative and never exceeds H(Y):
 
-```
+```text
 0 <= H(Y|X) <= H(Y)
 ```
 
-In machine learning, conditional entropy appears in decision trees. At each split, the algorithm picks the feature X that minimizes H(Y|X) -- the feature that removes the most uncertainty about the label Y.
+In decision trees, information gain is \(H(Y)-H(Y\mid\text{split})\). A greedy tree chooses among candidate splits using this or a related impurity criterion; it does not generally choose an entire raw feature solely by its population conditional entropy.
 
 ### Joint Entropy
 
 H(X,Y) is the entropy of the joint distribution of X and Y together.
 
-```
+```text
 H(X,Y) = -sum sum p(x,y) * log(p(x,y))   for all x, y
 ```
 
 Key property:
 
-```
+```text
 H(X,Y) <= H(X) + H(Y)
 ```
 
-Equality holds when X and Y are independent. If they share information, the joint entropy is less than the sum of individual entropies. The "missing" entropy is exactly the mutual information.
+Equality holds when \(X\) and \(Y\) are independent. If they share information, the joint entropy is less than the sum of individual entropies. The difference \(H(X)+H(Y)-H(X,Y)\) is exactly the mutual information. The diagram below is a bookkeeping mnemonic for these identities, not a literal Venn diagram of sets.
 
 ```mermaid
 graph TD
-    subgraph "Information Venn Diagram"
+    subgraph "Entropy bookkeeping"
         direction LR
         HX["H(X)"]
         HY["H(Y)"]
@@ -175,7 +183,7 @@ The relationships:
 
 Mutual information I(X;Y) quantifies how much knowing one variable reduces uncertainty about the other.
 
-```
+```text
 I(X;Y) = H(X) - H(X|Y)
        = H(Y) - H(Y|X)
        = H(X) + H(Y) - H(X,Y)
@@ -183,7 +191,7 @@ I(X;Y) = H(X) - H(X|Y)
 ```
 
 Properties:
-- I(X;Y) >= 0 always. You never lose information by observing something.
+- I(X;Y) >= 0 always. On average, observing one variable cannot increase uncertainty about the other, even though a particular observation can be surprising.
 - I(X;Y) = 0 if and only if X and Y are independent.
 - I(X;Y) = I(Y;X). It is symmetric, unlike KL divergence.
 - I(X;X) = H(X). A variable shares all its information with itself.
@@ -194,19 +202,19 @@ Properties:
 2. Rank features by MI score.
 3. Keep the top k features.
 
-This works for any relationship between feature and target -- linear, nonlinear, monotonic, or not. Correlation only catches linear relationships. MI catches everything.
+At the population level, mutual information detects any statistical dependence, including nonlinear and non-monotonic relationships. Pearson correlation measures linear association; zero Pearson correlation does not imply independence. In finite data, MI must be estimated and the result depends on the estimator, binning, and sample size. Ranking features one at a time also misses interactions and can select redundant features.
 
 | Method | Detects | Computational cost | Handles categorical? |
 |--------|---------|-------------------|---------------------|
 | Pearson correlation | Linear relationships | O(n) | No |
 | Spearman correlation | Monotonic relationships | O(n log n) | No |
-| Mutual information | Any statistical dependency | O(n log n) with binning | Yes |
+| Mutual information | Any statistical dependency in principle | Estimator-dependent | Yes, with an appropriate estimator |
 
 ### Label Smoothing and Cross-Entropy
 
-Standard classification uses hard targets: [0, 0, 1, 0]. The true class gets probability 1, everything else gets 0. Label smoothing replaces these with soft targets:
+Standard classification commonly represents each observed label as a hard target such as [0, 0, 1, 0]. That target vector has entropy 0. Label smoothing replaces it with a soft target:
 
-```
+```text
 soft_target = (1 - epsilon) * hard_target + epsilon / num_classes
 ```
 
@@ -214,45 +222,44 @@ With epsilon = 0.1 and 4 classes:
 - Hard target:  [0, 0, 1, 0]
 - Soft target:  [0.025, 0.025, 0.925, 0.025]
 
-From an information theory perspective, label smoothing increases the entropy of the target distribution. Hard one-hot targets have entropy 0 -- there is no uncertainty. Soft targets have positive entropy.
+From an information theory perspective, label smoothing increases the entropy of the target representation. That injected uncertainty is a modeling choice, not a claim that the real label-generating process has exactly that distribution.
 
-Why this helps:
+Why this can help:
 - Prevents the model from driving logits to extreme values (infinite logits would be needed to perfectly match a one-hot target under cross-entropy)
 - Acts as regularization: the model cannot be 100% confident
-- Improves calibration: predicted probabilities better reflect true uncertainty
-- Reduces the gap between training and inference behavior
+- Can improve calibration and generalization, although neither is guaranteed
 
 The cross-entropy loss with label smoothing becomes:
 
-```
-L = (1 - epsilon) * CE(hard_target, prediction) + epsilon * H_uniform(prediction)
+```text
+L = (1 - epsilon) * CE(hard_target, prediction) + epsilon * H(U, prediction)
 ```
 
-The second term penalizes predictions that are far from uniform -- a direct regularization on confidence.
+Here \(U\) is the uniform target distribution and \(H(U,Q)=-\sum_k U_k\log Q_k\) is cross-entropy, not the entropy of the prediction. Since \(H(U,Q)=H(U)+D_{KL}(U\|Q)\), this term discourages extremely small probabilities across non-target classes. Frameworks use more than one smoothing convention, so check whether their \(\epsilon\) mass is spread over all classes or only incorrect classes.
 
 ### Why Cross-Entropy Is THE Classification Loss
 
 Three perspectives, same conclusion.
 
-**Information theory view.** Cross-entropy measures how many bits you waste by using your model's distribution instead of the true distribution. Minimizing it makes your model the most efficient encoder of reality.
+**Information theory view.** Under the coding interpretation, cross-entropy is the expected code length when data follows \(P\) but the code is designed for \(Q\). The extra expected length over the optimal code for \(P\) is \(D_{KL}(P\|Q)\).
 
 **Maximum likelihood view.** For N training samples with true classes y_i:
 
-```
-Likelihood     = product( q(y_i) )
-Log-likelihood = sum( log(q(y_i)) )
-Negative log-likelihood = -sum( log(q(y_i)) )
+```text
+Likelihood              = product( q_theta(y_i | x_i) )
+Log-likelihood          = sum( log(q_theta(y_i | x_i)) )
+Negative log-likelihood = -sum( log(q_theta(y_i | x_i)) )
 ```
 
-That last line is cross-entropy loss. Minimizing cross-entropy = maximizing the likelihood of the training data under your model.
+This product uses the standard assumption that training examples are conditionally independent given the model parameters \(\theta\). For one-hot targets, the summed negative log-likelihood is the summed cross-entropy, and their means differ from their sums only by the constant factor \(1/N\). Thus minimizing either is equivalent to maximizing likelihood. With soft targets, cross-entropy is not simply the NLL of a single observed class.
 
-**Gradient view.** The gradient of cross-entropy with respect to the logits is simply (predicted - true). Clean, stable, and fast to compute. This is why it pairs perfectly with softmax.
+**Gradient view.** For softmax logits with categorical cross-entropy, the gradient with respect to each logit is \(q_k-p_k\). That simple expression is specific to this softmax-plus-cross-entropy combination.
 
 ### Bits vs Nats
 
 The only difference is the log base.
 
-```
+```text
 log base 2   -> bits      (information theory tradition)
 log base e   -> nats      (machine learning convention)
 log base 10  -> hartleys  (rarely used)
@@ -262,16 +269,15 @@ log base 10  -> hartleys  (rarely used)
 
 ### Perplexity
 
-Perplexity is the exponential of cross-entropy. It tells you the effective number of equally likely choices the model is uncertain between.
+For a token sequence of length \(T\), perplexity is the exponential of the model's **mean negative log-likelihood per token**. Equivalently, it is the exponential of empirical one-hot cross-entropy, using the matching log base.
 
-```
+```text
 Perplexity = 2^H(P,Q)   (if using bits)
 Perplexity = e^H(P,Q)   (if using nats)
+Sequence PPL = exp( -(1/T) * sum_t log q(token_t | earlier_tokens) )
 ```
 
-A language model with perplexity 50 is, on average, as confused as if it had to pick uniformly from 50 possible next tokens. Lower is better.
-
-GPT-2 achieved perplexity ~30 on common benchmarks. Modern models are in the single digits for well-represented domains.
+A perplexity of 50 has the same average log-loss as uniform prediction among 50 choices. This is an interpretation of the average score, not a claim that exactly 50 tokens are plausible at every step. Lower is better on the same evaluation data, but perplexities are not directly comparable across different tokenizers, vocabularies, context handling, or preprocessing.
 
 ```figure
 entropy-kl
@@ -285,11 +291,17 @@ entropy-kl
 import math
 
 def information_content(p, base=2):
-    if p <= 0 or p > 1:
-        return float('inf') if p <= 0 else 0.0
+    if base <= 1:
+        raise ValueError("log base must be greater than 1")
+    if p < 0 or p > 1:
+        raise ValueError("probability must be between 0 and 1")
+    if p == 0:
+        return float('inf')
     return -math.log(p) / math.log(base)
 
 def entropy(probs, base=2):
+    if any(p < 0 or p > 1 for p in probs) or not math.isclose(sum(probs), 1.0):
+        raise ValueError("probabilities must be non-negative and sum to 1")
     return sum(
         p * information_content(p, base)
         for p in probs if p > 0
@@ -308,6 +320,14 @@ print(f"Fair die entropy:    {entropy(fair_die):.4f} bits")
 
 ```python
 def cross_entropy(p, q, base=2):
+    if base <= 1:
+        raise ValueError("log base must be greater than 1")
+    if len(p) != len(q):
+        raise ValueError("p and q must describe the same outcomes")
+    if any(x < 0 or x > 1 for x in p + q):
+        raise ValueError("probabilities must be between 0 and 1")
+    if not math.isclose(sum(p), 1.0) or not math.isclose(sum(q), 1.0):
+        raise ValueError("each distribution must sum to 1")
     total = 0.0
     for pi, qi in zip(p, q):
         if pi > 0:
@@ -437,13 +457,13 @@ print(f"Cross-ent:  {np_cross_entropy(true, pred):.4f} nats")
 print(f"KL div:     {np_kl_divergence(true, pred):.4f} nats")
 ```
 
-You built from scratch what `torch.nn.CrossEntropyLoss()` does internally. Now you know why the loss goes down during training: your model's predicted distribution is getting closer to the true distribution, measured in nats of wasted information.
+You built the mathematical core of what `torch.nn.CrossEntropyLoss()` computes for one-hot targets: log-softmax followed by negative log-likelihood. Production implementations fuse these operations for numerical stability and support batching, weighting, ignored labels, and reductions. A falling training loss means the model assigns more probability to observed labels; whether it generalizes still requires validation data.
 
 ## Exercises
 
 1. Compute the entropy of the English alphabet assuming uniform distribution (26 letters). Then estimate it using actual letter frequencies. Which is higher and why?
 
-2. A model outputs logits [5.0, 2.0, 0.5] for a sample with true class 1. Compute the cross-entropy loss by hand, then verify with your `cross_entropy_loss` function. What logits would give zero loss?
+2. A model outputs logits [5.0, 2.0, 0.5] for a sample with true class 1. Compute the cross-entropy loss by hand, then verify with your `cross_entropy_loss` function. Can finite logits give exactly zero loss, or only approach it?
 
 3. Show that KL divergence is not symmetric. Pick two distributions P and Q and compute D_KL(P || Q) and D_KL(Q || P). Explain why they differ.
 
@@ -456,13 +476,13 @@ You built from scratch what `torch.nn.CrossEntropyLoss()` does internally. Now y
 | Information content | "Surprise" | The number of bits (or nats) needed to encode an event: -log(p) |
 | Entropy | "Randomness" | The average surprise across all outcomes of a distribution. Measures irreducible uncertainty. |
 | Cross-entropy | "The loss function" | Average surprise when using model distribution Q to encode events from true distribution P. |
-| KL divergence | "Distance between distributions" | Extra bits wasted by using Q instead of P. Equals cross-entropy minus entropy. Not symmetric. |
+| KL divergence | "Distance between distributions" | Extra expected bits or nats from scoring P with Q. Equals cross-entropy minus entropy; it is asymmetric and not a distance metric. |
 | Mutual information | "How related are X and Y" | Reduction in uncertainty about X from knowing Y. Zero means independent. |
 | Softmax | "Turn logits into probabilities" | Exponentiate and normalize. Maps any real-valued vector to a valid probability distribution. |
-| Perplexity | "How confused the model is" | Exponential of cross-entropy. The effective vocabulary size the model is choosing from at each step. |
+| Perplexity | "How confused the model is" | Exponential of mean token NLL. An effective branching-factor analogy whose value depends on tokenization and evaluation setup. |
 | Bits | "Shannon's unit" | Information measured with log base 2. One bit resolves one fair coin flip. |
 | Nats | "ML's unit" | Information measured with natural log. Used by PyTorch and TensorFlow by default. |
-| Negative log-likelihood | "NLL loss" | Identical to cross-entropy loss for one-hot labels. Minimizing it maximizes the probability of correct predictions. |
+| Negative log-likelihood | "NLL loss" | Equal to categorical cross-entropy for one-hot observed labels. Minimizing it maximizes the likelihood assigned to the observed training labels. |
 
 ## Further Reading
 

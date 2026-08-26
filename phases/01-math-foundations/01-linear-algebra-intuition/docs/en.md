@@ -43,6 +43,21 @@ In AI, vectors represent everything:
 
 A matrix transforms one vector into another. It can rotate, scale, stretch, or project.
 
+The most concrete way to read a matrix is by its columns. Each column tells you where one standard basis direction goes. For example,
+
+```text
+M = [[2, 0],
+     [0, 3]]
+```
+
+maps the horizontal unit vector `[1, 0]` to `[2, 0]` and the vertical unit vector `[0, 1]` to `[0, 3]`. So it stretches horizontal components by 2 and vertical components by 3. For a general vector, matrix-vector multiplication combines those transformed columns:
+
+```text
+M [x, y] = x [2, 0] + y [0, 3] = [2x, 3y]
+```
+
+This is why a matrix is more than a table of numbers: its columns describe the transformation's action on the coordinate directions.
+
 ```mermaid
 graph LR
     subgraph Before
@@ -67,29 +82,59 @@ In AI, matrices ARE the model:
 - Attention scores → matrices that decide what to focus on
 - Embeddings → matrices that map words to vectors
 
-### The Dot Product Measures Similarity
+### The Dot Product Measures Alignment
 
-The dot product of two vectors tells you how similar they are.
+The dot product combines both **direction** and **length**:
 
-```
+```text
 a · b = a₁×b₁ + a₂×b₂ + ... + aₙ×bₙ
+a · b = |a||b| cos(θ)
 
-Same direction:      a · b > 0  (similar)
-Perpendicular:       a · b = 0  (unrelated)
-Opposite direction:  a · b < 0  (dissimilar)
+Acute angle:          a · b > 0
+Perpendicular:        a · b = 0
+Obtuse angle:         a · b < 0
 ```
 
-This is literally how search engines, recommendation systems, and RAG work -- find vectors with high dot products.
+The sign tells you broad directional alignment, while the magnitude grows when either vector is longer. Therefore, a raw dot product is not purely a measure of angle. If you first normalize both vectors to length 1, their dot product becomes cosine similarity:
+
+```text
+cosine_similarity(a, b) = (a · b) / (|a||b|)
+```
+
+Embedding search and recommendation systems commonly compare normalized vectors with cosine similarity, or use raw dot products when vector magnitude is intentionally meaningful. Transformer attention uses scaled query-key dot products as compatibility scores.
+
+### Linear Combinations and Span
+
+Before defining independence, two ideas are essential:
+
+- A **linear combination** is a weighted sum such as `2v₁ - 0.5v₂`.
+- The **span** of a set of vectors is every point you can reach by choosing all possible weights in those combinations.
+
+Two non-parallel vectors in 3D span a plane through the origin. Adding a third vector outside that plane expands the span to all of 3D. Adding another vector already inside the plane does not create a new direction.
+
+```mermaid
+flowchart LR
+    A["v₁ and v₂: two independent directions"] --> B["All av₁ + bv₂"]
+    B --> C["A plane through the origin"]
+    D["Add v₃ outside the plane"] --> E["All av₁ + bv₂ + cv₃"]
+    E --> F["The full 3D space"]
+```
 
 ### Linear Independence
 
-Vectors are linearly independent if no vector in the set can be written as a combination of the others. If v1, v2, v3 are independent, they span a 3D space. If one is a combination of the others, they only span a plane.
+Vectors are linearly independent if no vector in the set can be written as a linear combination of the others. Equivalently, the only way to make the zero vector is to give every vector a zero coefficient:
 
-Why it matters for AI: your feature matrix should have linearly independent columns. If two features are perfectly correlated (linearly dependent), the model cannot distinguish their effects. This causes multicollinearity in regression -- the weight matrix becomes unstable, and small input changes produce wild output swings.
+```text
+c₁v₁ + c₂v₂ + ... + cₙvₙ = 0  only when  c₁ = c₂ = ... = cₙ = 0
+```
+
+Three independent vectors in 3D span the whole 3D space. If the third is a combination of the first two, all three remain trapped in the same plane.
+
+Why it matters for AI: in an unregularized linear model, dependent feature columns prevent the model from uniquely assigning credit to individual features. If `age_months = 12 * age_years`, many different pairs of weights make exactly the same predictions. This is multicollinearity: fitted coefficients can become ambiguous or highly sensitive to small changes in the training data. Predictions are not automatically wild, and many neural networks deliberately use redundant internal features; the precise problem here is loss of identifiability and numerical stability.
 
 **Concrete example:**
 
-```
+```text
 v1 = [1, 0, 0]
 v2 = [0, 1, 0]
 v3 = [2, 1, 0]   # v3 = 2*v1 + v2
@@ -106,14 +151,30 @@ A basis is a minimal set of linearly independent vectors that span the entire sp
 The standard basis for 3D space is {[1,0,0], [0,1,0], [0,0,1]}. But any three independent vectors in 3D form a valid basis. The choice of basis is a choice of coordinate system.
 
 Rank of a matrix = number of linearly independent columns = number of linearly independent rows. If rank < min(rows, cols), the matrix is rank-deficient. This means:
-- The system has infinitely many solutions (or none)
-- Information is lost in the transformation
-- The matrix cannot be inverted
+- Some input directions collapse onto the same output direction, so information is lost
+- A system using the matrix may have no exact solution or multiple exact solutions, depending on the target
+- A square rank-deficient matrix is not invertible
+
+#### How pivots reveal rank
+
+Gaussian elimination uses row operations to create zeros and expose **pivots**: the first nonzero entry in each nonzero row of echelon form. A pivot marks one independent direction. Every pivot lies in exactly one row and one column, which is why the number of independent rows equals the number of independent columns.
+
+```text
+Original matrix          Row-echelon form
+[[1, 2, 3],             [[1, 2, 3],
+ [2, 4, 6],      ->      [0, 0, 0]]
+
+One pivot -> rank 1. The second row and every column beyond the first
+add no new independent direction.
+```
+
+Row operations preserve linear relationships between rows, so the number of nonzero rows in echelon form is the row rank. The pivot columns identify the corresponding independent columns of the **original** matrix. The counts match even though the row vectors and column vectors live in different spaces.
 
 | Situation | Rank | What it means for ML |
 |-----------|------|---------------------|
-| Full rank (rank = min(m, n)) | Maximum possible | Unique least-squares solution exists. Model is well-conditioned. |
-| Rank deficient (rank < min(m, n)) | Below maximum | Features are redundant. Infinitely many weight solutions. Regularization needed. |
+| Full column rank (rank = n for an m×n feature matrix) | Every feature column is independent | The ordinary least-squares minimizer is unique, though the problem can still be ill-conditioned. |
+| Full row rank (rank = m for an m×n matrix) | Every output direction is reachable | Every target has at least one exact solution; if n > m, that solution is generally not unique. |
+| Rank deficient (rank < min(m, n)) | Below maximum | Some rows or columns are redundant. Exact solutions may be absent or non-unique; regularization can choose a stable solution but does not restore missing information. |
 | Rank 1 | 1 | Every column is a scaled copy of one vector. All data lies on a line. |
 | Near rank-deficient (small singular values) | Numerically low | Matrix is ill-conditioned. Tiny input noise causes large output changes. Use SVD truncation or ridge regression. |
 
@@ -121,7 +182,7 @@ Rank of a matrix = number of linearly independent columns = number of linearly i
 
 Projecting vector **a** onto vector **b** gives the component of **a** in the direction of **b**:
 
-```
+```text
 proj_b(a) = (a dot b / b dot b) * b
 ```
 
@@ -130,7 +191,7 @@ The residual (a - proj_b(a)) is perpendicular to b. This orthogonal decompositio
 Projection is everywhere in ML:
 - Linear regression minimizes the distance from observations to the column space -- the solution IS a projection
 - PCA projects data onto the directions of maximum variance
-- Attention in transformers computes projections of queries onto keys
+- Transformer layers create queries, keys, and values with learned linear maps; attention then uses query-key dot products as compatibility scores. These are related geometric ideas, but the score is not the vector-projection formula above.
 
 ```mermaid
 graph LR
@@ -153,13 +214,15 @@ The projection drops the y-component. This is dimensionality reduction in its si
 
 Converting any set of independent vectors into an orthonormal basis. Orthonormal means every vector has length 1 and every pair is perpendicular.
 
+This does **not** necessarily produce the standard x-, y-, and z-axes. It produces a possibly rotated set of clean coordinate axes that spans exactly the same space as the input vectors. The first output points along the first input; each later output keeps only the part perpendicular to the directions already built.
+
 The algorithm:
 1. Take the first vector, normalize it
 2. Take the second vector, subtract its projection onto the first, normalize
 3. Take the third vector, subtract its projections onto all previous vectors, normalize
 4. Repeat for remaining vectors
 
-```
+```text
 Input:  v1, v2, v3, ... (linearly independent)
 
 u1 = v1 / |v1|
@@ -173,10 +236,33 @@ u3 = w3 / |w3|
 Output: u1, u2, u3, ... (orthonormal basis)
 ```
 
-This is how QR decomposition works internally. Q is the orthonormal basis, R captures the projection coefficients. QR decomposition is used in:
-- Solving linear systems (more stable than Gaussian elimination)
+Stack the original vectors as the columns of a matrix `A`. Gram-Schmidt builds the orthonormal columns of `Q`; the lengths and projection coefficients it removed become the entries of an upper-triangular matrix `R`. Together they reconstruct the original matrix:
+
+```text
+A = Q R
+
+Q: clean orthonormal directions
+R: coordinates of A's original columns in those directions
+```
+
+This is one way to compute QR decomposition (production libraries often use more numerically stable methods such as Householder reflections). QR decomposition is used in:
+- Solving linear systems and least-squares problems stably
 - Computing eigenvalues (QR algorithm)
-- Least-squares regression (the standard numerical method)
+- Separating a matrix's directions from its coordinates
+
+### From Orthonormal Axes to Eigen-Directions
+
+Gram-Schmidt answers: **"Given these vectors, can I turn them into clean perpendicular axes?"** Eigenvectors answer a different question: **"Given this matrix transformation, which directions does it leave pointing along themselves?"**
+
+For most input vectors, a matrix changes both length and direction. An eigenvector `v` is a special nonzero direction whose output remains parallel to its input:
+
+```text
+M v = λ v
+```
+
+The eigenvalue `λ` says how much that direction is scaled (and a negative value also reverses it). A symmetric real matrix has perpendicular eigen-directions, so after normalizing them they form an orthonormal basis. This is the connection to the previous section: Gram-Schmidt manufactures an orthonormal basis from chosen vectors, whereas eigendecomposition finds an orthonormal basis naturally associated with a symmetric transformation.
+
+Any vector can be split into components along those eigen-directions. The matrix scales each component by its own eigenvalue. If the scale factors differ, their recombined result generally points in a new direction; only a vector already on one eigen-axis stays parallel.
 
 ```figure
 eigen-directions
@@ -231,6 +317,14 @@ class Matrix:
     def __init__(self, rows):
         self.rows = [list(row) for row in rows]
         self.shape = (len(self.rows), len(self.rows[0]))
+
+    def __add__(self, other):
+        if self.shape != other.shape:
+            raise ValueError("matrix shapes must match for addition")
+        return Matrix([
+            [self.rows[i][j] + other.rows[i][j] for j in range(self.shape[1])]
+            for i in range(self.shape[0])
+        ])
 
     def __matmul__(self, other):
         if isinstance(other, Vector):
@@ -392,8 +486,8 @@ b = np.array([1, 0])
 proj = (np.dot(a, b) / np.dot(b, b)) * b
 print(f"Projection of {a} onto {b}: {proj}")
 
-Q, R = np.linalg.qr(np.random.randn(3, 3))
-print(f"Q is orthogonal: {np.allclose(Q @ Q.T, np.eye(3))}")
+Q, R = np.linalg.qr(np.random.randn(4, 3), mode="reduced")
+print(f"Q has orthonormal columns: {np.allclose(Q.T @ Q, np.eye(Q.shape[1]))}")
 print(f"R is upper triangular: {np.allclose(R, np.triu(R))}")
 ```
 
@@ -437,7 +531,7 @@ Everything in this lesson connects to specific parts of modern AI:
 | Gram-Schmidt / QR | Numerical solvers, eigenvalue computation |
 | Orthonormal basis | Stable numerical computation, whitening transforms |
 
-LoRA deserves special mention. It fine-tunes large language models by decomposing weight updates into low-rank matrices. Instead of updating a 4096x4096 weight matrix (16M parameters), LoRA updates two matrices of size 4096x16 and 16x4096 (131K parameters). The rank-16 constraint means LoRA assumes the weight update lives in a 16-dimensional subspace of the full 4096-dimensional space. That is linear algebra doing real work.
+LoRA deserves special mention. It fine-tunes large language models by representing a weight update as a product of two thin matrices. Instead of training every entry of a 4096x4096 update matrix (about 16.8M parameters), rank-16 LoRA trains matrices of size 4096x16 and 16x4096 (131,072 parameters). Their product has rank at most 16, so the update can introduce at most 16 independent input-to-output directions. This is a constraint on the update matrix, not a claim that the original 4096-dimensional representation itself has only 16 dimensions.
 
 ## Exercises
 
@@ -445,7 +539,7 @@ LoRA deserves special mention. It fine-tunes large language models by decomposin
 2. Create a 2D scaling matrix that doubles the x-coordinate and triples the y-coordinate, then apply it to the vector [1, 1]
 3. Given 5 random word-like vectors (dimension 50), find the two most similar using cosine similarity
 4. Verify that the Gram-Schmidt output is truly orthonormal: check that every pair has dot product 0 and every vector has magnitude 1
-5. Create a 3x3 matrix with rank 2. Verify using the `rank()` method. Then explain what geometric object the columns span.
+5. Create a 3x3 matrix with rank 2. Verify it using `np.linalg.matrix_rank`. Then use row reduction to identify two independent columns and explain what geometric object all three columns span.
 6. Project the vector [1, 2, 3] onto [1, 1, 1]. What does the result represent geometrically?
 
 ## Key Terms

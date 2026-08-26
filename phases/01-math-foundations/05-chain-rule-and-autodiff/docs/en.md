@@ -1,6 +1,6 @@
 # Chain Rule & Automatic Differentiation
 
-> The chain rule is the engine behind every neural network that learns.
+> The chain rule is the engine behind gradient-trained neural networks.
 
 **Type:** Build
 **Language:** Python
@@ -20,9 +20,9 @@ You can compute derivatives of simple functions. But a neural network is not a s
 
 To train the network, you need the gradient of the loss with respect to every single weight. Doing this by hand is impossible for millions of parameters. Doing it numerically (finite differences) is too slow.
 
-The chain rule gives you the math. Automatic differentiation gives you the algorithm. Together they let you compute exact gradients through arbitrary compositions of functions in time proportional to a single forward pass.
+The chain rule gives you the math. Automatic differentiation gives you the algorithm. Together they compute derivatives through arbitrary compositions to floating-point precision, without perturbing every parameter one at a time. For a scalar loss, reverse-mode autodiff usually costs a small constant multiple of the forward computation rather than one extra forward pass per parameter.
 
-This is how PyTorch, TensorFlow, and JAX work. You will build a miniature version from scratch.
+This is the differentiation core behind systems such as PyTorch, TensorFlow, and JAX. You will build a miniature scalar version from scratch.
 
 ## The Concept
 
@@ -30,15 +30,20 @@ This is how PyTorch, TensorFlow, and JAX work. You will build a miniature versio
 
 If `y = f(g(x))`, the derivative of `y` with respect to `x` is:
 
-```
+```text
 dy/dx = dy/dg * dg/dx = f'(g(x)) * g'(x)
 ```
 
-Multiply the derivatives along the chain. Each link contributes its local derivative.
+The notation hides an important distinction:
+
+- `dy/dg` is a **local derivative**: how the immediate operation `y = f(g)` responds to its direct input `g`.
+- `dy/dx` is a **total derivative**: how the final output responds to the earlier variable `x`, including every operation between them.
+
+During backpropagation, the chain rule converts the total derivative arriving from later operations into derivatives with respect to the current operation's operands by multiplying by local derivatives. Each local derivative must be evaluated at the values produced during the forward pass.
 
 Example: `y = sin(x^2)`
 
-```
+```text
 g(x) = x^2       g'(x) = 2x
 f(g) = sin(g)     f'(g) = cos(g)
 
@@ -47,7 +52,7 @@ dy/dx = cos(x^2) * 2x
 
 For deeper compositions, the chain extends:
 
-```
+```text
 y = f(g(h(x)))
 
 dy/dx = f'(g(h(x))) * g'(h(x)) * h'(x)
@@ -55,9 +60,11 @@ dy/dx = f'(g(h(x))) * g'(h(x)) * h'(x)
 
 Every layer in a neural network is one link in this chain.
 
+That simple product describes one path. If a value affects the output along multiple paths, the total derivative is the **sum** of the contributions from those paths. For example, if `y = x*x + x`, then `x` reaches `y` through both inputs of the multiplication and through the addition, so `dy/dx = x + x + 1 = 2x + 1`. This is why an autograd engine accumulates gradients with `+=`.
+
 ### Computational Graphs
 
-A computational graph makes the chain rule visual. Every operation becomes a node. Data flows forward through the graph. Gradients flow backward.
+A computational graph makes those dependencies visual. Inputs and intermediate values are connected by operation nodes; an arrow means “this result depends on that value.” Values flow forward to produce the output. Derivative contributions flow backward along the same dependencies. For the scalar expressions in this lesson, the recorded graph is a directed acyclic graph (DAG): an operation can depend only on values that already exist.
 
 **Forward pass (compute values):**
 
@@ -82,15 +89,15 @@ graph TD
     da -->|"da/dx2 = x1 = 2"| dx2["dy/dx2 = 2"]
 ```
 
-The backward pass applies the chain rule at every node, propagating gradients from output to inputs.
+The backward pass applies the chain rule at every operation. At a node `v`, `v.grad` means the total derivative of the final output with respect to `v`, not merely the derivative of the next operation. The node's backward function multiplies this upstream gradient by each local derivative and adds the resulting contributions to its operands.
 
 ### Forward Mode vs Reverse Mode
 
 There are two ways to apply the chain rule through a graph.
 
-**Forward mode** starts at the inputs and pushes derivatives forward. It computes `dx/dx = 1` and propagates through each operation. Good when you have few inputs and many outputs.
+**Forward mode** chooses an input direction and pushes its effect forward. With one scalar input `x`, it seeds `dx/dx = 1`; with many inputs, one seed computes a directional derivative (and one seed per coordinate recovers all input derivatives). It is efficient when there are few inputs or only a few input directions of interest, even if there are many outputs.
 
-```
+```text
 Forward mode: seed dx/dx = 1, propagate forward
 
   x = 2       (dx/dx = 1)
@@ -98,9 +105,9 @@ Forward mode: seed dx/dx = 1, propagate forward
   y = sin(a)  (dy/dx = cos(a) * da/dx = cos(4) * 4 = -2.615)
 ```
 
-**Reverse mode** starts at the output and pulls gradients backward. It computes `dy/dy = 1` and propagates through each operation in reverse. Good when you have many inputs and few outputs.
+**Reverse mode** chooses an output and pulls its sensitivity backward. For a scalar output `y`, it seeds `dy/dy = 1` and obtains derivatives with respect to every ancestor in one reverse sweep. It is efficient when there are few outputs—especially one scalar loss—and many inputs or parameters.
 
-```
+```text
 Reverse mode: seed dy/dy = 1, propagate backward
 
   y = sin(a)  (dy/dy = 1)
@@ -108,18 +115,18 @@ Reverse mode: seed dy/dy = 1, propagate backward
   x = 2       (dy/dx = dy/da * da/dx = -0.654 * 4 = -2.615)
 ```
 
-Neural networks have millions of inputs (weights) and one output (loss). Reverse mode computes all gradients in one backward pass. This is why backpropagation uses reverse mode.
+A training step treats the model's millions of weights as independent variables and reduces the batch's errors to one scalar loss. Reverse mode computes the loss gradient with respect to all those weights in one backward sweep. This is why neural-network backpropagation is reverse-mode autodiff. If the output is a vector rather than a scalar, reverse mode needs an output seed vector; frameworks often require you to provide it or first reduce the output to a scalar.
 
 | Mode | Seed | Direction | Best when |
 |------|------|-----------|-----------|
-| Forward | `dx_i/dx_i = 1` | Input to output | Few inputs, many outputs |
-| Reverse | `dy/dy = 1` | Output to input | Many inputs, few outputs (neural nets) |
+| Forward | Input tangent, such as `dx/dx = 1` | Input to output | Few input directions, many outputs |
+| Reverse | Output cotangent, such as `dy/dy = 1` | Output to input | Many inputs, few outputs (neural nets) |
 
 ### Dual Numbers for Forward Mode
 
-Forward mode can be implemented elegantly with dual numbers. A dual number has the form `a + b*epsilon` where `epsilon^2 = 0`.
+Forward mode can be implemented elegantly with dual numbers. A dual number has the formal shape `a + b*epsilon`, where `epsilon^2 = 0`. Here `a` is the ordinary value and `b` is its derivative along the chosen input direction. `epsilon` is a bookkeeping symbol, not a tiny finite-difference step.
 
-```
+```text
 Dual number: (value, derivative)
 
 (2, 1) means: value is 2, derivative w.r.t. x is 1
@@ -130,17 +137,17 @@ Arithmetic rules:
   sin(a, a')         = (sin(a), cos(a)*a')
 ```
 
-Seed the input variable with derivative 1. The derivative propagates automatically through every operation.
+Seed the input variable of interest with derivative 1 and constants with derivative 0. The product rule appears automatically because terms containing `epsilon^2` vanish. With several inputs, different tangent seeds answer different questions: seeding `(x1', x2') = (1, 0)` computes sensitivity to `x1`, while `(0, 1)` computes sensitivity to `x2`. More generally, one seed direction computes a Jacobian-vector product without constructing the whole Jacobian.
 
 ### Building an Autograd Engine
 
 An autograd engine needs three things:
 
 1. **Value wrapping.** Wrap every number in an object that stores its value and gradient.
-2. **Graph recording.** Every operation records its inputs and the local gradient function.
+2. **Graph recording.** Every operation records its operands (its graph predecessors) and the local gradient function.
 3. **Backward pass.** Topological sort the graph, then walk it in reverse, applying the chain rule at each node.
 
-This is exactly what PyTorch's `autograd` does. The `torch.Tensor` class wraps values, records operations when `requires_grad=True`, and computes gradients when you call `.backward()`.
+This is the scalar teaching version of the core idea used by PyTorch's `autograd`. PyTorch operates on tensors, uses vector-Jacobian products rather than materializing full Jacobians, and includes many optimizations and graph-lifetime rules that this tiny engine omits.
 
 ### How PyTorch Autograd Works Under the Hood
 
@@ -158,10 +165,12 @@ PyTorch internally:
 1. Creates a `Tensor` node for `x` with `requires_grad=True`
 2. Every operation (`**`, `*`, `+`) creates a new node and records the backward function
 3. `y.backward()` triggers reverse-mode autodiff through the recorded graph
-4. Each node's `grad_fn` computes local gradients and passes them to parent nodes
-5. Gradients accumulate in `.grad` attributes via addition (not replacement)
+4. Each operation's `grad_fn` combines the incoming gradient with local derivative rules and sends contributions toward its inputs
+5. Contributions to leaf tensors accumulate in `.grad` via addition rather than replacement
 
-The graph is dynamic (define-by-run). A new graph is built on every forward pass. This is why PyTorch supports control flow (if/else, loops) inside models.
+By default, `.grad` is retained for **leaf tensors** such as trainable parameters; intermediate non-leaf tensors do not retain `.grad` unless you call `.retain_grad()`. Calling `.backward()` again adds to existing leaf gradients, so training loops normally call `optimizer.zero_grad()` (or set gradients to `None`) before the next backward pass. A non-scalar output also needs an explicit gradient argument or a scalar reduction such as `.sum()`.
+
+The eager graph is dynamic (define-by-run): tensor operations executed on a particular forward pass record that pass's graph, including whichever Python branches or loop iterations actually ran. The saved graph is normally freed after `.backward()` unless `retain_graph=True`; the next forward pass creates a new one. Operations inside `torch.no_grad()`, or on tensors detached from the graph, are not recorded for gradient propagation.
 
 ```figure
 chain-rule
@@ -184,7 +193,7 @@ class Value:
         return f"Value(data={self.data:.4f}, grad={self.grad:.4f})"
 ```
 
-Every `Value` stores its numeric data, its gradient (initially zero), a backward function, and pointers to child nodes that produced it.
+Every `Value` stores its numeric data, its gradient (initially zero), a backward function, and pointers to the operand values that produced it. Those operands are earlier nodes in the graph, even though the field is named `children` in the constructor.
 
 ### Step 2: Arithmetic operations with gradient tracking
 
@@ -215,7 +224,7 @@ Every `Value` stores its numeric data, its gradient (initially zero), a backward
         return out
 ```
 
-Each operation creates a closure that knows how to compute local gradients and multiply by the upstream gradient (`out.grad`). The `+=` handles the case where a value is used in multiple operations.
+Each operation creates a closure that knows its local derivatives and multiplies them by the upstream total derivative (`out.grad`). The `+=` handles the case where a value is used by multiple later operations: every path contributes to the total derivative. For ReLU, the derivative is undefined exactly at zero; this engine follows the common convention of using `0` there.
 
 ### Step 3: The backward pass
 
@@ -236,7 +245,9 @@ Each operation creates a closure that knows how to compute local gradients and m
             v._backward()
 ```
 
-Topological sort ensures every node's gradient is fully computed before it propagates to its children. The seed gradient is 1.0 (dy/dy = 1).
+`build_topo` first visits every operand, so `topo` lists dependencies before the operations that consume them. Reversing that list ensures every downstream consumer has added its contribution to a node's gradient before that node propagates the total to its own operands. The output is scalar, so the seed is `1.0` because `dy/dy = 1`.
+
+This minimal method assumes a fresh graph for each call. It sets only the output gradient; it does not clear gradients already stored elsewhere in the graph. Reusing the same graph and calling `backward()` repeatedly would therefore accumulate stale intermediate gradients. The training loop below builds a fresh forward graph each step and explicitly clears the persistent parameter gradients first.
 
 ### Step 4: More operations for a complete engine
 
@@ -294,6 +305,8 @@ The basic Value class handles addition, multiplication, and relu. A real autogra
         out._backward = _backward
         return out
 ```
+
+This `__pow__` implementation assumes `n` is a fixed numeric exponent and that `self.data ** n` and its derivative are defined at the current value. Likewise, `log` requires a positive input and division requires a nonzero denominator. Production tensor libraries define and check broader domain, dtype, and broadcasting behavior.
 
 **Why each operation matters:**
 
@@ -381,7 +394,7 @@ for x, y in zip(xs, ys):
     print(f"  input={x}  target={y:2d}  pred={model(x).data:6.3f}")
 ```
 
-This is micrograd. A complete neural network training loop in pure Python with automatic differentiation. Every commercial deep learning framework does the same thing at massive scale.
+This is a micrograd-style neural network training loop in pure Python with automatic differentiation. Production deep-learning frameworks share the same reverse-mode chain-rule core, but operate on tensor-valued primitives, dispatch optimized kernels, manage devices and memory, and handle far more edge cases.
 
 ### Step 6: Gradient checking
 
@@ -415,15 +428,15 @@ print(f"Difference: {diff:.2e}")
 # Difference should be < 1e-5
 ```
 
-Gradient checking is essential when implementing new operations. If your backward pass has a bug, the numerical check catches it. Every serious deep learning implementation runs gradient checks during development.
+Gradient checking is a useful development test for new derivative rules. Agreement increases confidence, but finite differences are themselves approximate and can be unreliable near nondifferentiable points, with a poorly chosen step size, or under low numerical precision. Test smooth points and compare with a relative as well as absolute tolerance for gradients of very different scales.
 
 **When to use gradient checking:**
 
 | Situation | Do gradient check? |
 |-----------|-------------------|
-| Adding a new operation to your autograd | Yes, always |
+| Adding a new smooth operation to your autograd | Yes, at representative smooth points |
 | Debugging a training loop that won't converge | Yes, check gradients first |
-| Production training | No, too slow (2x forward passes per parameter) |
+| Production training | No, too slow (central differences need about 2 forward evaluations per checked parameter) |
 | Unit tests for autograd code | Yes, automate it |
 
 ### Step 7: Verify against manual calculation
@@ -463,7 +476,7 @@ print(f"PyTorch dy/dx1 = {x1.grad.item()}")  # 3.0
 print(f"PyTorch dy/dx2 = {x2.grad.item()}")  # 2.0
 ```
 
-Same gradients. Your engine computes the same result as PyTorch because the math is the same: reverse-mode autodiff via the chain rule.
+Same gradients. Your engine computes the same result for this scalar expression because both systems apply reverse-mode autodiff and the same local derivative rules. PyTorch's tensor semantics and implementation are much richer than this comparison shows.
 
 ### A more complex expression
 
@@ -502,15 +515,15 @@ The Value class built here is the foundation for the neural network training loo
 | Term | What people say | What it actually means |
 |------|----------------|----------------------|
 | Chain rule | "Multiply the derivatives" | The derivative of composed functions equals the product of each function's local derivative, evaluated at the right point |
-| Computational graph | "The network diagram" | A directed acyclic graph where nodes are operations and edges carry values (forward) or gradients (backward) |
-| Forward mode | "Push derivatives forward" | Autodiff that propagates derivatives from inputs to outputs. One pass per input variable. |
-| Reverse mode | "Backpropagation" | Autodiff that propagates gradients from outputs to inputs. One pass per output variable. |
-| Autograd | "Automatic gradients" | A system that records operations on values, builds a graph, and computes exact gradients via the chain rule |
+| Computational graph | "The network diagram" | A directed acyclic dependency graph of values and operations; values are computed forward and derivative contributions propagate backward |
+| Forward mode | "Push derivatives forward" | Autodiff that propagates a chosen input tangent to outputs, computing a Jacobian-vector product |
+| Reverse mode | "Backpropagation" | Autodiff that propagates a chosen output sensitivity to inputs, computing a vector-Jacobian product |
+| Autograd | "Automatic gradients" | A system that records differentiable operations and applies their derivative rules automatically, accurate up to floating-point effects |
 | Dual numbers | "Value plus derivative" | Numbers of the form a + b*epsilon (epsilon^2 = 0) that carry derivative information through arithmetic |
-| Topological sort | "Dependency order" | Ordering graph nodes so every node comes after all its dependencies. Required for correct gradient propagation. |
+| Topological sort | "Dependency order" | Ordering nodes after their dependencies; traversing that order backward lets all downstream gradient contributions arrive before a node propagates them |
 | Gradient accumulation | "Add, don't replace" | When a value feeds into multiple operations, its gradient is the sum of all incoming gradient contributions |
 | Dynamic graph | "Define by run" | A computation graph rebuilt on every forward pass, allowing Python control flow inside models (PyTorch style) |
-| Gradient checking | "Numerical verification" | Comparing autodiff gradients against numerical finite-difference gradients to verify correctness. Essential for debugging. |
+| Gradient checking | "Numerical verification" | Comparing autodiff gradients against numerical finite-difference estimates as a useful development check at smooth test points |
 | MLP | "Multi-layer perceptron" | A neural network with one or more hidden layers of neurons. Each neuron computes a weighted sum plus bias, then applies an activation function. |
 | Neuron | "Weighted sum + activation" | The basic unit: output = activation(w1*x1 + w2*x2 + ... + b). The weights and bias are learnable parameters. |
 

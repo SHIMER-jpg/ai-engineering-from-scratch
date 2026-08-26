@@ -237,33 +237,68 @@ def demo_broadcasting():
 
 
 def demo_neural_network_layer():
-    print("\n" + "=" * 60)
+    # print("\n" + "=" * 60)
+    # print("NEURAL NETWORK FORWARD PASS")
+    # print("=" * 60)
+
+    # random.seed(42)
+
+    # input_size = 3
+    # hidden_size = 4
+    # output_size = 2
+
+    # x = Matrix([[0.5], [0.8], [0.2]])
+    # W1 = Matrix.random(hidden_size, input_size)
+    # b1 = Matrix([[0.0]] * hidden_size)
+    # W2 = Matrix.random(output_size, hidden_size)
+    # b2 = Matrix([[0.0]] * output_size)
+
+    # print(f"\nInput x: {x.shape}")
+    # print(f"W1: {W1.shape}")
+    # print(f"W2: {W2.shape}")
+
+    # z1 = (W1 @ x) + b1
+    # h1 = relu_matrix(z1)
+    # print(f"\nHidden layer pre-activation z1: {z1.shape}")
+    # print(z1)
+    # print(f"\nHidden layer post-ReLU h1: {h1.shape}")
+    # print(h1)
+
+    # z2 = (W2 @ h1) + b2
+    # print(f"\nOutput z2: {z2.shape}")
+    # print(z2)
+
+    # print("\nThis is a complete 2-layer neural network forward pass.")
+    # print("Layer 1: (4x3) @ (3x1) + (4x1) -> (4x1) -> ReLU -> (4x1)")
+    # print("Layer 2: (2x4) @ (4x1) + (2x1) -> (2x1)")
+    print("\n" + 60 * "=")
     print("NEURAL NETWORK FORWARD PASS")
-    print("=" * 60)
+    print(60 * "=")
 
-    random.seed(42)
-
-    input_size = 3
-    hidden_size = 4
-    output_size = 2
+    random.seed(63)
+    input_size=3
+    hidden_size=4
+    output_size=2
 
     x = Matrix([[0.5], [0.8], [0.2]])
-    W1 = Matrix.random(hidden_size, input_size)
-    b1 = Matrix([[0.0]] * hidden_size)
+    W1 = Matrix.random(hidden_size,input_size)
+    b1 = Matrix([[0.0]]*hidden_size)
     W2 = Matrix.random(output_size, hidden_size)
-    b2 = Matrix([[0.0]] * output_size)
-
+    b2 = Matrix([[0.0]])    
+    
     print(f"\nInput x: {x.shape}")
-    print(f"W1: {W1.shape}")
-    print(f"W2: {W2.shape}")
+    print(f"\nW1: {W1.shape}")
+    print(W1)
+    print(f"\nW2: {W2.shape}")
+    print(W2)
 
     z1 = (W1 @ x) + b1
     h1 = relu_matrix(z1)
     print(f"\nHidden layer pre-activation z1: {z1.shape}")
     print(z1)
-    print(f"\nHidden layer post-ReLU h1: {h1.shape}")
+    print(f"\nHidden layer post ReLU h1: {h1.shape}")
     print(h1)
-
+    
     z2 = (W2 @ h1) + b2
     print(f"\nOutput z2: {z2.shape}")
     print(z2)
@@ -271,6 +306,8 @@ def demo_neural_network_layer():
     print("\nThis is a complete 2-layer neural network forward pass.")
     print("Layer 1: (4x3) @ (3x1) + (4x1) -> (4x1) -> ReLU -> (4x1)")
     print("Layer 2: (2x4) @ (4x1) + (2x1) -> (2x1)")
+
+
 
 
 def demo_vectors():
@@ -320,9 +357,9 @@ def demo_weight_matrix_intuition():
 
 
 if __name__ == "__main__":
-    demo_vectors()
-    demo_basic_operations()
-    demo_determinant_inverse()
-    demo_broadcasting()
-    demo_weight_matrix_intuition()
+    # demo_vectors()
+    # demo_basic_operations()
+    # demo_determinant_inverse()
+    # demo_broadcasting()
+    # demo_weight_matrix_intuition()
     demo_neural_network_layer()

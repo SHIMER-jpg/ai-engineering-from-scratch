@@ -3,7 +3,7 @@
 > Probability is about what you expect. Bayes' theorem is about what you learn.
 
 **Type:** Build
-**Language:** Python
+**Languages:** Python
 **Prerequisites:** Phase 1, Lesson 06 (Probability Fundamentals)
 **Time:** ~75 minutes
 
@@ -16,11 +16,11 @@
 
 ## The Problem
 
-A medical test is 99% accurate. You test positive. What are the chances you actually have the disease?
+A medical test catches 99% of sick people and has a 1% false-positive rate. You test positive. What are the chances you actually have the disease?
 
-Most people say 99%. The real answer depends on how rare the disease is. If 1 in 10,000 people have it, a positive result only gives you about a 1% chance of being sick. The other 99% of positive results are false alarms from healthy people.
+Most people say 99%. The real answer depends on how rare the disease is. If 1 in 10,000 people have it, a positive result only gives you about a 1% chance of being sick. Among people who test positive, the other roughly 99% are false alarms from healthy people. This is the **base-rate effect**: even a small false-positive rate can generate many false alarms when healthy people vastly outnumber sick people.
 
-This is not a trick question. It is Bayes' theorem. Every spam filter, every medical diagnostic, every machine learning model that quantifies uncertainty uses this exact reasoning. You start with a belief. You see evidence. You update.
+This is not a trick question. It is Bayes' theorem. Bayesian spam filters, probabilistic diagnostic systems, and many uncertainty-aware ML methods use this reasoning: start with a prior belief, observe evidence, and update. Not every system is Bayesian, but every probabilistic classifier must still distinguish `P(evidence|class)` from `P(class|evidence)`.
 
 If you build ML systems without understanding this, you will misinterpret model outputs, set bad thresholds, and ship overconfident predictions.
 
@@ -28,21 +28,21 @@ If you build ML systems without understanding this, you will misinterpret model 
 
 ### From joint probability to Bayes
 
-You already know from Lesson 06 that conditional probability is:
+The **joint probability** `P(A and B)` is the chance that both events occur. Conditional probability asks what fraction of the `B` cases also contain `A`:
 
-```
+```text
 P(A|B) = P(A and B) / P(B)
 ```
 
-And symmetrically:
+Swapping the roles of `A` and `B` gives:
 
-```
+```text
 P(B|A) = P(A and B) / P(A)
 ```
 
-Both expressions share the same numerator: P(A and B). Set them equal and rearrange:
+Multiplying each equation by its denominator produces two descriptions of the same overlap:
 
-```
+```text
 P(A and B) = P(A|B) * P(B) = P(B|A) * P(A)
 
 Therefore:
@@ -57,21 +57,21 @@ That is Bayes' theorem. Four quantities, one equation.
 | Part | Name | What it means |
 |------|------|---------------|
 | P(A\|B) | Posterior | Your updated belief about A after seeing evidence B |
-| P(B\|A) | Likelihood | How probable the evidence B is if A is true |
+| P(B\|A) | Likelihood | How probable the observed evidence B is under the hypothesis A; it is not the probability that A is true |
 | P(A) | Prior | Your belief about A before seeing any evidence |
 | P(B) | Evidence | Total probability of seeing B under all possibilities |
 
-The evidence term P(B) acts as a normalizer. You can expand it using the law of total probability:
+The evidence term `P(B)` acts as a normalizer. If `A` and `not A` are the only possibilities, every occurrence of `B` came through exactly one of those two branches. The law of total probability therefore gives:
 
-```
+```text
 P(B) = P(B|A) * P(A) + P(B|not A) * P(not A)
 ```
 
 ### Medical test example
 
-A disease affects 1 in 10,000 people. The test is 99% accurate (catches 99% of sick people, gives false positives 1% of the time).
+A disease affects 1 in 10,000 people. Here, "99%" is made precise as 99% **sensitivity**, `P(positive|sick)`, together with a 1% false-positive rate, `P(positive|healthy)`. The phrase "99% accurate" alone is ambiguous and is not enough to perform this calculation.
 
-```
+```text
 P(sick)          = 0.0001     (prior: disease is rare)
 P(positive|sick) = 0.99       (likelihood: test catches it)
 P(positive|healthy) = 0.01    (false positive rate)
@@ -87,13 +87,13 @@ P(sick|positive) = P(positive|sick) * P(sick) / P(positive)
                  = 0.98%
 ```
 
-Less than 1%. The prior dominates. When a condition is rare, even accurate tests produce mostly false positives. This is why doctors order confirmation tests.
+Less than 1%. The low base rate matters enormously: there are 9,999 healthy people for every sick person, so 1% of the healthy group creates far more positives than 99% of the sick group. A confirmation test only provides the simple second update shown later if its errors are conditionally independent of the first test given the patient's true condition.
 
 ### Spam filter example
 
 You receive an email containing the word "lottery". Is it spam?
 
-```
+```text
 P(spam)                = 0.3      (30% of email is spam)
 P("lottery"|spam)      = 0.05     (5% of spam emails contain "lottery")
 P("lottery"|not spam)  = 0.001    (0.1% of legitimate emails contain "lottery")
@@ -111,19 +111,19 @@ One word shifts the probability from 30% to 95.5%. A real spam filter applies Ba
 
 ### Naive Bayes: independence assumption
 
-Naive Bayes extends this to multiple features by assuming all features are conditionally independent given the class:
+Bayes' theorem itself does not say that several features can be multiplied separately. Naive Bayes adds that extra modeling assumption: after the class is known, learning one feature tells you nothing further about another. In notation, `feature_i` and `feature_j` are conditionally independent given `class`.
 
-```
+```text
 P(class | feature_1, feature_2, ..., feature_n)
   = P(class) * P(feature_1|class) * P(feature_2|class) * ... * P(feature_n|class)
     / P(feature_1, feature_2, ..., feature_n)
 ```
 
-The "naive" part is the independence assumption. In text, word occurrences are not independent ("New" and "York" are correlated). But the assumption works surprisingly well in practice because the classifier only needs to rank classes, not produce calibrated probabilities.
+The "naive" part is this conditional-independence assumption, not ordinary independence. In text, word occurrences are not conditionally independent even after the class is known ("New" and "York" remain correlated). The approximation can still classify well when its score orders the classes correctly, but its reported probabilities are often poorly calibrated.
 
 Since the denominator is the same for all classes, you can skip it and just compare numerators:
 
-```
+```text
 score(class) = P(class) * product of P(feature_i | class)
 ```
 
@@ -131,17 +131,17 @@ Pick the class with the highest score.
 
 ### Maximum likelihood estimation (MLE)
 
-How do you get P(feature|class) from training data? Count.
+How do you get `P(feature|class)` from training data? That depends on the Naive Bayes variant. The implementation below is **multinomial Naive Bayes**: it models token counts, so repeated words count repeatedly.
 
+```text
+P("free"|spam) = (number of "free" tokens in spam) / (total number of spam tokens)
 ```
-P("free"|spam) = (number of spam emails containing "free") / (total spam emails)
-```
 
-This is MLE: choose the parameter values that make the observed data most likely. You are maximizing the likelihood function, which for discrete counts reduces to relative frequency.
+This relative frequency is the maximum-likelihood estimate (MLE) for the multinomial token model. A model that instead tracks whether a word appears at least once in each document is **Bernoulli Naive Bayes** and uses document counts rather than token counts.
 
-Problem: if a word never appears in spam during training, MLE gives it probability zero. One unseen word kills the entire product. Fix this with Laplace smoothing:
+Problem: if a word is in the learned vocabulary but never appears in spam during training, MLE gives it probability zero for the spam class. One such zero kills the entire product. Fix this with Laplace smoothing:
 
-```
+```text
 P(word|class) = (count(word, class) + 1) / (total_words_in_class + vocabulary_size)
 ```
 
@@ -155,45 +155,45 @@ MAP asks: what parameters maximize P(parameters|data)?
 
 By Bayes' theorem:
 
-```
+```text
 P(parameters|data) proportional to P(data|parameters) * P(parameters)
 ```
 
-MAP adds a prior over the parameters themselves. If you believe parameters should be small, you encode that as a prior that penalizes large values. This is identical to L2 regularization in ML. The "ridge" penalty in ridge regression is literally a Gaussian prior on the weights.
+MAP adds a prior over the parameters themselves. Taking negative logarithms turns multiplication into addition: maximizing `P(data|parameters) * P(parameters)` is the same as minimizing a data-loss term plus a prior penalty. With a Gaussian prior on weights, that penalty is proportional to the squared weight norm, giving L2 regularization; with a Laplace prior, it gives L1. MAP is therefore not automatically L2—the prior determines the regularizer.
 
 | Estimation | Optimizes | ML equivalent |
 |------------|-----------|---------------|
 | MLE | P(data\|params) | Unregularized training |
-| MAP | P(data\|params) * P(params) | L2 / L1 regularization |
+| MAP | P(data\|params) * P(params) | Regularized training when the chosen prior maps to a penalty |
 
 ### Bayesian vs frequentist: the practical difference
 
 Frequentists treat parameters as fixed unknowns. They ask: "If I repeated this experiment many times, what would happen?"
 
-Bayesians treat parameters as distributions. They ask: "Given what I have observed, what do I believe about the parameters?"
+Bayesians represent uncertainty about fixed-but-unknown parameters with probability distributions. They ask: "Given my model, prior, and observations, what should I believe about the parameters?"
 
 For building ML systems, the practical difference:
 
 | Aspect | Frequentist | Bayesian |
 |--------|-------------|----------|
-| Output | Point estimate | Distribution over values |
-| Uncertainty | Confidence intervals (about procedure) | Credible intervals (about parameter) |
-| Small data | Can overfit | Prior acts as regularization |
+| Output | Estimator, often reported as a point estimate | Posterior distribution, often summarized by a point or interval |
+| Uncertainty | Confidence intervals calibrated over repeated use of the procedure | Credible intervals interpreted under the chosen model and prior |
+| Small data | Estimates may be noisy | A defensible prior can stabilize estimates, but a poor prior can mislead |
 | Computation | Usually faster | Often requires sampling (MCMC) |
 
-Most production ML is frequentist (SGD, point estimates). Bayesian methods shine when you need calibrated uncertainty (medical decisions, safety-critical systems) or when data is scarce (few-shot learning, cold start).
+Most production ML uses point estimates optimized with SGD. Bayesian methods are useful when parameter uncertainty or decision-making under limited data matters, but a posterior is only as trustworthy as its likelihood, prior, and model assumptions. Bayesian does not automatically mean calibrated or safe.
 
 ### Why Bayesian thinking matters for ML
 
 The connection is deeper than analogy:
 
-**Priors are regularization.** A Gaussian prior on weights is L2 regularization. A Laplace prior is L1. Every time you add a regularization term, you are making a Bayesian statement about what parameter values you expect.
+**Many priors correspond to regularization penalties.** A Gaussian prior on weights yields L2 regularization in MAP estimation, and a Laplace prior yields L1. A regularizer can be interpreted this way when it is the negative log of a proper prior, up to constants.
 
-**Posteriors are uncertainty.** A single predicted probability tells you nothing about how confident the model is in that estimate. Bayesian methods give you a distribution: "I think P(spam) is between 0.8 and 0.95."
+**Posteriors represent uncertainty under a model.** A class probability such as `P(spam|email)` is not the same as uncertainty about the model's parameters or about how reliable that probability is. Bayesian inference can propagate parameter uncertainty into predictions, provided the model and prior are appropriate.
 
-**Bayes updates are online learning.** Today's posterior becomes tomorrow's prior. When your model sees new data, it updates its beliefs incrementally instead of retraining from scratch.
+**Bayes updates support online learning.** Today's posterior can become tomorrow's prior. Closed-form conjugate models can update a few sufficient statistics; more complex Bayesian models may still require substantial recomputation or approximate inference.
 
-**Model comparison is Bayesian.** Bayesian information criterion (BIC), marginal likelihood, and Bayes factors all use Bayesian reasoning to choose between models without overfitting.
+**Bayesian model comparison integrates over parameters.** Marginal likelihood and Bayes factors compare models after averaging over their parameter priors; BIC is a large-sample approximation related to marginal likelihood. Their conclusions depend on the candidate models and priors, so they do not guarantee freedom from overfitting.
 
 ```figure
 bayes-update
@@ -245,6 +245,10 @@ class NaiveBayes:
         for cls in self.class_counts:
             score = math.log(self.class_counts[cls] / total_docs)
             for word in words:
+                # Training defines the vocabulary; unseen tokens carry no
+                # learned class information, so ignore them at prediction.
+                if word not in self.vocab:
+                    continue
                 count = self.word_counts[cls].get(word, 0)
                 total = self.class_word_totals[cls]
                 score += math.log((count + self.smoothing) / (total + self.smoothing * vocab_size))
@@ -254,7 +258,7 @@ class NaiveBayes:
         return best_class
 ```
 
-Log probabilities prevent underflow. Multiplying many small probabilities produces numbers too tiny for floating point. Summing log-probabilities is numerically stable and mathematically equivalent.
+Log probabilities prevent underflow. Multiplying many small probabilities produces numbers too tiny for floating point. Because `log(a * b) = log(a) + log(b)` and logarithm is increasing, summing log-probabilities preserves which class has the largest score.
 
 ### Step 3: Train on spam data
 
@@ -315,25 +319,50 @@ show_top_words(classifier, "ham")
 
 ## Use It
 
-Scikit-learn ships production-ready naive Bayes implementations:
+NumPy does not ship a ready-made Naive Bayes classifier, but it can vectorize the same count-and-score operations. The statistical model is unchanged; only the loops move into array operations:
 
 ```python
-from sklearn.feature_extraction.text import CountVectorizer
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.metrics import classification_report
+import numpy as np
 
-vectorizer = CountVectorizer()
-X_train = vectorizer.fit_transform(train_docs)
-clf = MultinomialNB()
-clf.fit(X_train, train_labels)
+vocabulary = sorted({word for doc in train_docs for word in doc.lower().split()})
+word_to_index = {word: index for index, word in enumerate(vocabulary)}
 
-X_test = vectorizer.transform(test_messages)
-predictions = clf.predict(X_test)
+def count_matrix(documents):
+    matrix = np.zeros((len(documents), len(vocabulary)), dtype=float)
+    for row, document in enumerate(documents):
+        for word in document.lower().split():
+            if word in word_to_index:  # Ignore tokens unseen during training.
+                matrix[row, word_to_index[word]] += 1
+    return matrix
+
+X_train = count_matrix(train_docs)
+y_train = np.array(train_labels)
+classes = np.array(sorted(set(train_labels)))
+alpha = 1.0
+
+class_log_priors = []
+feature_log_probs = []
+for cls in classes:
+    class_rows = y_train == cls
+    token_counts = X_train[class_rows].sum(axis=0)
+    class_log_priors.append(np.log(class_rows.mean()))
+    feature_log_probs.append(
+        np.log((token_counts + alpha) /
+               (token_counts.sum() + alpha * len(vocabulary)))
+    )
+
+class_log_priors = np.array(class_log_priors)
+feature_log_probs = np.stack(feature_log_probs)
+
+X_test = count_matrix(test_messages)
+scores = X_test @ feature_log_probs.T + class_log_priors
+predictions = classes[np.argmax(scores, axis=1)]
+
 for msg, pred in zip(test_messages, predictions):
     print(f"  '{msg}' -> {pred}")
 ```
 
-Same algorithm. CountVectorizer handles tokenization and vocabulary building. MultinomialNB handles smoothing and log-probabilities internally. Your from-scratch version does the same thing in 40 lines.
+This is the same multinomial event model as the from-scratch class. The matrix multiplication computes every document-class log score at once. Real production pipelines add stronger tokenization, validation, calibration checks, and explicit handling of distribution shift; NumPy vectorization alone does not provide those safeguards.
 
 ## Ship It
 
@@ -341,27 +370,27 @@ The NaiveBayes class built here demonstrates the full pipeline: tokenization, pr
 
 ### Conjugate Priors
 
-When the prior and posterior belong to the same family of distributions, the prior is called "conjugate." This makes Bayesian updating algebraically clean -- you get a closed-form posterior without numerical integration.
+A prior is **conjugate to a likelihood** when combining that likelihood with the prior produces a posterior in the same distribution family. Conjugacy is a relationship between a prior and a likelihood, not a property of the prior alone. It makes updating algebraically clean: the posterior parameters can be computed without numerical integration.
 
 | Likelihood | Conjugate Prior | Posterior | Example |
 |-----------|----------------|-----------|---------|
 | Bernoulli | Beta(a, b) | Beta(a + successes, b + failures) | Coin flip bias estimation |
-| Normal (known variance) | Normal(mu_0, sigma_0) | Normal(weighted mean, smaller variance) | Sensor calibration |
-| Poisson | Gamma(a, b) | Gamma(a + sum of counts, b + n) | Modeling arrival rates |
+| Normal mean (known observation variance) | Normal(mu_0, sigma_0) | Normal(precision-weighted mean, increased precision) | Sensor calibration |
+| Poisson rate | Gamma(a, b), with `b` as rate | Gamma(a + sum of counts, b + n) | Modeling arrival rates |
 | Multinomial | Dirichlet(alpha) | Dirichlet(alpha + counts) | Topic modeling, language models |
 
-Why this matters: without conjugate priors, you need Monte Carlo sampling or variational inference to approximate the posterior. With conjugate priors, you just update two numbers.
+Why this matters: without conjugacy, the posterior may require numerical integration, sampling, variational inference, or another approximation. With a conjugate model, updating reduces to changing a small set of distribution parameters.
 
-The Beta distribution is the most common conjugate prior in practice. Beta(a, b) represents your belief about a probability parameter. The mean is a/(a+b). The larger a+b, the more concentrated (confident) the distribution.
+For binary outcomes, the Beta distribution is a convenient conjugate prior. `Beta(a, b)` represents uncertainty about a probability parameter between 0 and 1. Its mean is `a/(a+b)`. For a fixed mean, larger `a+b` makes the distribution more concentrated and gives the prior more influence; `a-1` and `b-1` can be viewed as prior pseudo-counts when both are positive.
 
 Special cases of the Beta prior:
 - Beta(1, 1) = uniform. You have no opinion about the parameter.
-- Beta(10, 10) = peaked at 0.5. You strongly believe the parameter is near 0.5.
+- Beta(10, 10) = concentrated around 0.5. It expresses more prior information than Beta(1, 1).
 - Beta(1, 10) = skewed toward 0. You believe the parameter is small.
 
 The update rule is dead simple:
 
-```
+```text
 Prior:     Beta(a, b)
 Data:      s successes, f failures
 Posterior: Beta(a + s, b + f)
@@ -398,13 +427,13 @@ graph LR
     C -->|"5H, 5T"| D["Posterior 2<br/>Beta(13,9)<br/>mean = 0.59"]
 ```
 
-The order of observations does not matter. Beta(1,1) updated with all 12 heads and 8 tails at once gives Beta(13, 9) -- the same result. Sequential updating and batch updating are mathematically equivalent. But sequential updating lets you make decisions at each step without storing raw data.
+Under the same independent Bernoulli model, the order of observations does not matter. `Beta(1,1)` updated with all 12 heads and 8 tails at once gives `Beta(13, 9)`—the same result. The counts of successes and failures are **sufficient statistics** here, so sequential updating does not require storing the raw sequence. That equivalence does not automatically hold if the data-generating rate changes over time or observations are dependent.
 
-This is the foundation of online learning in production ML systems. Thompson sampling for bandits, incremental recommendation systems, and streaming anomaly detectors all use this pattern.
+This update pattern underlies methods such as Thompson sampling for Bernoulli bandits. Recommendation and anomaly-detection systems may use Bayesian updates too, but only when their observation and drift assumptions support them.
 
 ### Connection to A/B Testing
 
-A/B testing is Bayesian inference in disguise.
+A/B testing can be formulated with either frequentist or Bayesian inference. Here is a Bayesian formulation for binary conversions.
 
 Setup: you are testing two button colors. Variant A (blue) and variant B (green). You want to know which one gets more clicks.
 
@@ -415,35 +444,35 @@ The Bayesian A/B test:
 3. **Posteriors.**
    - A: Beta(1 + 50, 1 + 950) = Beta(51, 951). Mean = 0.051
    - B: Beta(1 + 65, 1 + 935) = Beta(66, 936). Mean = 0.066
-4. **Decision.** Compute P(B > A) -- the probability that B's true conversion rate is higher than A's.
+4. **Decision quantity.** Compute `P(B > A)` under the chosen independent Beta-Binomial models—the posterior probability that B's conversion rate is higher than A's.
 
 Computing P(B > A) analytically is hard. But Monte Carlo makes it trivial:
 
-```
+```text
 1. Draw 100,000 samples from Beta(51, 951)  -> samples_A
 2. Draw 100,000 samples from Beta(66, 936)  -> samples_B
 3. P(B > A) = fraction of samples where B > A
 ```
 
-If P(B > A) > 0.95, you ship variant B. If it is between 0.05 and 0.95, you keep collecting data. If P(B > A) < 0.05, you ship variant A.
+You could use a threshold such as 0.95, but the threshold alone is not a complete decision rule. A tiny improvement can be very probable yet economically irrelevant. A practical test also specifies a minimum worthwhile effect, the costs of each wrong decision, a stopping policy, and guardrail metrics.
 
 Advantages over frequentist A/B testing:
 - You get a direct probability statement: "there is a 97% chance B is better"
 - No p-value confusion. No "fail to reject the null hypothesis" hedging.
-- You can check results at any time without inflating false positive rates (no "peeking problem")
+- The posterior can be recomputed after each observation when the likelihood and prior are fixed; however, repeatedly stopping at a posterior threshold does not automatically control frequentist false-positive rates and can introduce selection bias
 - You can incorporate prior knowledge (e.g., previous tests suggest conversion rates are usually 3-8%)
 
 | Aspect | Frequentist A/B | Bayesian A/B |
 |--------|----------------|--------------|
-| Output | p-value | P(B > A) |
-| Interpretation | "How surprising is this data if A=B?" | "How likely is B better than A?" |
-| Early stopping | Inflates false positives | Safe at any point (given a well-chosen prior and correctly specified model) |
-| Prior knowledge | Not used | Encoded as Beta prior |
-| Decision rule | p < 0.05 | P(B > A) > threshold |
+| Output | Effect estimate, confidence interval, and often a p-value | Posterior effects and quantities such as P(B > A) |
+| Interpretation | A p-value is the probability, assuming the null and model, of data at least as extreme as observed | P(B > A) is the probability under the posterior model that B's rate exceeds A's |
+| Early stopping | Requires a sequential design or correction to control errors | Requires a predeclared decision/stopping rule; posterior updating remains valid under the model, but long-run error guarantees are separate |
+| Prior knowledge | Not represented as a prior probability distribution | Can be encoded as a Beta prior |
+| Decision rule | Predeclared significance, effect-size, and guardrail criteria | Predeclared posterior, loss, practical-effect, and guardrail criteria |
 
 ## Exercises
 
-1. **Multiple tests.** A patient tests positive twice on independent tests (both 99% accurate, disease prevalence 1 in 10,000). What is P(sick) after both tests? Use the posterior from the first test as the prior for the second.
+1. **Multiple tests.** A patient tests positive twice. Assume each test has 99% sensitivity and a 1% false-positive rate, and that their results are conditionally independent given whether the patient is sick. With prevalence 1 in 10,000, what is `P(sick)` after both tests? Use the posterior from the first test as the prior for the second, and explain why shared laboratory errors would break this calculation.
 
 2. **Smoothing impact.** Run the spam classifier with smoothing values of 0.01, 0.1, 1.0, and 10.0. How do the top word probabilities change? What happens with smoothing=0 and a word that appears only in ham?
 
@@ -455,14 +484,14 @@ Advantages over frequentist A/B testing:
 
 | Term | What people say | What it actually means |
 |------|----------------|----------------------|
-| Prior | "My initial guess" | P(hypothesis) before observing evidence. In ML: the regularization term. |
+| Prior | "My initial guess" | P(hypothesis) before observing current evidence. In MAP estimation, its negative log can act as a regularization term. |
 | Likelihood | "How well the data fits" | P(evidence\|hypothesis). How probable the observed data is under a specific hypothesis. |
 | Posterior | "My updated belief" | P(hypothesis\|evidence). The prior multiplied by the likelihood, then normalized. |
 | Evidence | "The normalizing constant" | P(data) across all hypotheses. Ensures the posterior sums to 1. |
 | Naive Bayes | "That simple text classifier" | A classifier that assumes features are independent given the class. Works well despite the false assumption. |
-| Laplace smoothing | "Add-one smoothing" | Adding a small count to every feature to prevent zero probabilities from unseen data. |
+| Laplace smoothing | "Add-one smoothing" | Adding one pseudo-count to every category; the more general additive smoothing uses a positive value alpha. |
 | MLE | "Just use the frequencies" | Choose parameters that maximize P(data\|parameters). No prior. Can overfit with small data. |
-| MAP | "MLE with a prior" | Choose parameters that maximize P(data\|parameters) * P(parameters). Equivalent to regularized MLE. |
+| MAP | "MLE with a prior" | Choose the single parameter value that maximizes P(data\|parameters) * P(parameters). It corresponds to regularized optimization when the negative log-prior is used as the penalty. |
 | Log-probability | "Work in log space" | Using log(P) instead of P to avoid floating-point underflow when multiplying many small numbers. |
 | False positive | "A wrong alarm" | The test says positive, but the true state is negative. Drives the base rate fallacy. |
 
@@ -471,4 +500,4 @@ Advantages over frequentist A/B testing:
 - [3Blue1Brown: Bayes' theorem](https://www.youtube.com/watch?v=HZGCoVF3YvM) - visual explanation with the medical test example
 - [Stanford CS229: Generative Learning Algorithms](https://cs229.stanford.edu/notes2022fall/cs229-notes2.pdf) - naive Bayes and its connection to discriminative models
 - [Think Bayes](https://greenteapress.com/wp/think-bayes/) - free book, Bayesian statistics with Python code
-- [scikit-learn Naive Bayes](https://scikit-learn.org/stable/modules/naive_bayes.html) - production implementations and when to use each variant
+- [NumPy matrix multiplication](https://numpy.org/doc/stable/reference/generated/numpy.matmul.html) - the vectorized scoring operation used in the `Use It` section

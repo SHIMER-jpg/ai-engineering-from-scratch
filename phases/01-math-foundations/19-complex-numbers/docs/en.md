@@ -20,7 +20,7 @@ You open a paper on Fourier transforms and there is `i` everywhere. You look at 
 
 Complex numbers seem abstract. A number system built on the square root of -1 feels like a mathematical trick. But it is not a trick. It is the natural language of rotations and oscillations. Every time something spins, vibrates, or oscillates, complex numbers are the right tool.
 
-Without understanding complex numbers, you cannot understand the Discrete Fourier Transform. You cannot understand FFT. You cannot understand how RoPE (Rotary Position Embedding) works in modern language models. You cannot understand why sinusoidal positional encodings in the original Transformer paper use the frequencies they do.
+Complex numbers provide the most compact route to understanding the Discrete Fourier Transform and its fast FFT algorithms. They also make the geometry of RoPE (Rotary Position Embedding) and sinusoidal positional encodings much easier to see, even though both can be implemented entirely with real-valued sine, cosine, and 2D rotation blocks.
 
 This lesson builds complex arithmetic from scratch, connects it to geometry, and shows you exactly where complex numbers appear in machine learning.
 
@@ -30,7 +30,7 @@ This lesson builds complex arithmetic from scratch, connects it to geometry, and
 
 A complex number has two parts: a real part and an imaginary part.
 
-```
+```text
 z = a + bi
 
 where:
@@ -39,13 +39,17 @@ where:
   i is the imaginary unit, defined by i^2 = -1
 ```
 
-That is it. You extend the number line into a plane. The real numbers sit on one axis. The imaginary numbers sit on the other. Every complex number is a point in this plane.
+The notation names the coordinates: `Re(z) = a` and `Im(z) = b`. The imaginary part is the real coefficient `b`, not the term `bi`. Two complex numbers are equal exactly when both coordinates match.
+
+Why introduce this new direction at all? The equation `x^2 + 1 = 0` has no real solution. Declaring a number `i` with `i^2 = -1` gives the solutions `x = +/-i`, and combinations `a + bi` are closed under addition, subtraction, multiplication, and division by nonzero numbers. More strongly, the Fundamental Theorem of Algebra says every nonconstant polynomial with complex coefficients has a complex root (and a degree-`n` polynomial has `n` roots when multiplicity is counted). In that precise sense, the complex numbers complete ordinary polynomial algebra.
+
+Geometrically, this extends the number line into a plane. The real numbers sit on one axis, the imaginary multiples on the perpendicular axis, and every complex number is a point or displacement in this plane. This geometry is an interpretation of the arithmetic, not a second definition.
 
 ### Complex arithmetic
 
 **Addition.** Add the real parts together, add the imaginary parts together.
 
-```
+```text
 (a + bi) + (c + di) = (a + c) + (b + d)i
 
 Example: (3 + 2i) + (1 + 4i) = 4 + 6i
@@ -53,7 +57,7 @@ Example: (3 + 2i) + (1 + 4i) = 4 + 6i
 
 **Multiplication.** Use the distributive law and remember that i^2 = -1.
 
-```
+```text
 (a + bi)(c + di) = ac + adi + bci + bdi^2
                  = ac + adi + bci - bd
                  = (ac - bd) + (ad + bc)i
@@ -65,29 +69,32 @@ Example: (3 + 2i)(1 + 4i) = 3 + 12i + 2i + 8i^2
 
 **Conjugate.** Flip the sign of the imaginary part.
 
-```
+```text
 conjugate of (a + bi) = a - bi
 ```
 
 The product of a complex number and its conjugate is always real:
 
-```
+```text
 (a + bi)(a - bi) = a^2 + b^2
 ```
 
+The right side is `|z|^2`, the squared distance from the origin. Conjugation therefore gives a convenient way to turn a nonzero complex denominator into a positive real number.
+
 **Division.** Multiply numerator and denominator by the conjugate of the denominator.
 
-```
+```text
 (a + bi) / (c + di) = (a + bi)(c - di) / (c^2 + d^2)
+                      = ((ac + bd) + (bc - ad)i) / (c^2 + d^2)
 ```
 
-This eliminates the imaginary part from the denominator, giving you a clean complex number.
+This eliminates the imaginary part from the denominator, giving you a clean complex number. Division is undefined when `c = d = 0`, just as real division by zero is undefined.
 
 ### The complex plane
 
 The complex plane maps every complex number to a 2D point. The horizontal axis is the real axis, the vertical axis is the imaginary axis.
 
-```
+```text
 z = 3 + 2i  corresponds to the point (3, 2)
 z = -1 + 0i corresponds to the point (-1, 0) on the real axis
 z = 0 + 4i  corresponds to the point (0, 4) on the imaginary axis
@@ -99,7 +106,7 @@ A complex number is simultaneously a point and a vector from the origin. This du
 
 Any point in the plane can be described by its distance from the origin and its angle from the positive real axis.
 
-```
+```text
 z = r * (cos(theta) + i*sin(theta))
 
 where:
@@ -107,30 +114,32 @@ where:
   theta = atan2(b, a)             (phase, or argument)
 ```
 
+Here `r >= 0`. For `z != 0`, the angle is not unique: `theta`, `theta + 2*pi`, and every full-turn variant describe the same point. `atan2` returns one principal angle. The zero number has modulus `0` but no defined argument, because the origin points in no direction.
+
 Rectangular form (a + bi) is good for addition. Polar form (r, theta) is good for multiplication.
 
 **Multiplication in polar form.** Multiply the magnitudes, add the angles.
 
-```
+```text
 z1 = r1 * e^(i*theta1)
 z2 = r2 * e^(i*theta2)
 
 z1 * z2 = (r1 * r2) * e^(i*(theta1 + theta2))
 ```
 
-This is why complex numbers are perfect for rotations. Multiplying by a complex number with magnitude 1 is a pure rotation.
+This is why complex numbers are perfect for rotations. Multiplying by `w = s*e^(i*phi)` scales every distance by `s` and rotates every angle by `phi`; when `s = 1`, it is a pure rotation.
 
 ### Euler's formula
 
 The bridge between complex exponentials and trigonometry:
 
-```
+```text
 e^(i*theta) = cos(theta) + i*sin(theta)
 ```
 
-This is the most important formula in this lesson. When theta = pi:
+One way to justify the formula is to substitute `i*theta` into the power series for `e^x`: the even powers collect into the cosine series and the odd powers collect into `i` times the sine series. So this is an identity, not a visual analogy. When theta = pi:
 
-```
+```text
 e^(i*pi) = cos(pi) + i*sin(pi) = -1 + 0i = -1
 
 Therefore: e^(i*pi) + 1 = 0
@@ -148,7 +157,7 @@ This means complex exponentials ARE rotations. And rotations are everywhere in s
 
 Multiplying the complex number (x + yi) by e^(i*theta) rotates the point (x, y) by angle theta around the origin.
 
-```
+```text
 Rotation via complex multiplication:
   (x + yi) * (cos(theta) + i*sin(theta))
   = (x*cos(theta) - y*sin(theta)) + (x*sin(theta) + y*cos(theta))i
@@ -177,7 +186,7 @@ A complex exponential e^(i*omega*t) is a point rotating around the unit circle a
 
 The real part of this rotating point is cos(omega*t). The imaginary part is sin(omega*t). A sinusoidal signal is the shadow of a rotating complex number.
 
-```
+```text
 e^(i*omega*t) = cos(omega*t) + i*sin(omega*t)
 
 Real part:      cos(omega*t)    -- a cosine wave
@@ -190,30 +199,35 @@ This is the phasor representation. Instead of tracking a wiggly sine wave, you t
 
 The N-th roots of unity are N points equally spaced on the unit circle:
 
-```
-w_k = e^(2*pi*i*k/N)    for k = 0, 1, 2, ..., N-1
+```text
+omega_N = e^(2*pi*i/N)
+w_k = omega_N^k = e^(2*pi*i*k/N)    for k = 0, 1, 2, ..., N-1
 ```
 
 For N = 4, the roots are: 1, i, -1, -i (the four compass points).
 For N = 8, you get the four compass points plus the four diagonals.
 
-Roots of unity are the foundation of the Discrete Fourier Transform. The DFT decomposes a signal into components at these N equally-spaced frequencies.
+They are called roots of unity because each satisfies `w_k^N = 1`. Multiplication by the primitive root `omega_N` advances one equal step around the circle. Roots of unity supply the phase factors used to sample complex sinusoids in the Discrete Fourier Transform; a single point `w_k` should not itself be confused with an entire frequency basis sequence.
 
 ### Connection to the DFT
 
 The Discrete Fourier Transform of a signal x[0], x[1], ..., x[N-1] is:
 
-```
+```text
 X[k] = sum_{n=0}^{N-1} x[n] * e^(-2*pi*i*k*n/N)
 ```
 
-Each X[k] measures how much the signal correlates with the k-th root of unity -- a complex sinusoid at frequency k. The DFT breaks a signal into N rotating phasors and tells you the amplitude and phase of each one.
+For fixed `k`, the samples `e^(2*pi*i*k*n/N)` as `n` varies form the `k`-th complex sinusoid. The minus sign conjugates that sinusoid, so `X[k]` is an unnormalized complex inner product: it measures alignment with frequency bin `k`. Its magnitude encodes strength and its argument encodes phase. The bins mean `k` cycles per `N` samples (or `k*sample_rate/N` hertz when a sample rate is known); bins above `N/2` represent negative frequencies under the usual ordering.
+
+This lesson uses the common convention with no scale factor in the forward DFT and `1/N` in the inverse. Other texts distribute the normalization differently, but a matched forward/inverse pair gives the same reconstruction. The FFT is not a different transform: it is a faster algorithm for computing this same DFT.
+
+For a real-valued signal, the spectrum has conjugate symmetry: `X[N-k] = conjugate(X[k])` (indices modulo `N`). That is why a real sine wave produces a positive-frequency peak and a mirrored negative-frequency peak; those two bins jointly encode one real oscillation.
 
 ### Why i is not imaginary
 
 The word "imaginary" is a historical accident. Descartes used it dismissively. But i is no more imaginary than negative numbers were when people first rejected them. Negative numbers answer "what do you subtract 5 from 3 to get?" The imaginary unit answers "what do you square to get -1?"
 
-More usefully: i is a 90-degree rotation operator. Multiply a real number by i once, you rotate 90 degrees to the imaginary axis. Multiply by i again (i^2), you rotate another 90 degrees -- now you are pointing in the negative real direction. That is why i^2 = -1. It is not mysterious. It is a half-turn built from two quarter-turns.
+More usefully: multiplication by `i` acts as a 90-degree rotation. Multiply a real number by `i` once, and it rotates 90 degrees to the imaginary axis. Multiply by `i` again (`i^2`), and it rotates another 90 degrees -- now it points in the negative real direction. That is why `i^2 = -1`: two quarter-turns make a half-turn.
 
 This is why complex numbers are everywhere in engineering. Anything that rotates -- electromagnetic waves, quantum states, signal oscillations, positional encodings -- is naturally described by complex numbers.
 
@@ -221,22 +235,22 @@ This is why complex numbers are everywhere in engineering. Anything that rotates
 
 Before Euler's formula, engineers wrote signals as A*cos(omega*t + phi) -- amplitude A, frequency omega, phase phi. This works but makes arithmetic painful. Adding two cosines with different phases requires trigonometric identities.
 
-With complex exponentials, the same signal is A*e^(i*(omega*t + phi)). Adding two signals is just adding two complex numbers. Multiplying (modulating) is just multiplying magnitudes and adding angles. Phase shifts become angle additions. Frequency shifts become multiplications by phasors.
+With complex exponentials, `A*e^(i*(omega*t + phi))` is a complex representation whose real part is the cosine signal. Adding representations is complex addition. Multiplying by a phasor adds phase (or frequency when that phasor varies with time), while multiplying general complex values multiplies magnitudes and adds angles.
 
-The entire field of signal processing switched to complex exponential notation because the math is cleaner. The "real signal" is always just the real part of the complex representation. The imaginary part is carried along as bookkeeping, making all the algebra work out naturally.
+Complex exponential notation is widespread in signal processing because it makes these operations cleaner. A real sinusoid can be recovered as the real part of one complex exponential, or equivalently as the sum of matched positive- and negative-frequency exponentials. Not every complex signal is merely bookkeeping for a real one: some systems genuinely represent two real channels as in-phase and quadrature components.
 
 ### Connection to transformers
 
 **Sinusoidal positional encodings** (original Transformer paper):
 
-```
-PE(pos, 2i) = sin(pos / 10000^(2i/d))
-PE(pos, 2i+1) = cos(pos / 10000^(2i/d))
+```text
+PE(pos, 2j) = sin(pos / 10000^(2j/d))
+PE(pos, 2j+1) = cos(pos / 10000^(2j/d))
 ```
 
-The sin and cos pairs are the real and imaginary parts of complex exponentials at different frequencies. Each frequency provides a different "resolution" for encoding position. Low frequencies change slowly (coarse position). High frequencies change quickly (fine position). Together they give each position a unique frequency fingerprint.
+Here `j` is a coordinate-pair index, not the imaginary unit. Each sine/cosine pair can be viewed as the two coordinates of a unit complex phasor at one frequency (the order is swapped relative to the usual `cos + i sin` convention, which does not change the core idea). Low frequencies change slowly across positions; high frequencies change quickly. Together the scales give the model several ways to compare positional offsets. They are deterministic features, not a guarantee that every arbitrarily large position has a mathematically unique finite-precision encoding.
 
-**RoPE (Rotary Position Embedding)** takes this further. It explicitly multiplies query and key vectors by complex rotation matrices. The relative position between two tokens becomes a rotation angle. Attention is computed using these rotated vectors, making the model sensitive to relative position through complex multiplication.
+**RoPE (Rotary Position Embedding)** takes this further. It groups query and key coordinates into 2D pairs and rotates each pair by a position-dependent angle. Implementations can use real 2x2 rotation blocks or treat each pair as one complex number; complex tensors are not required. When the rotated query at position `m` is dotted with the rotated key at position `n`, the shared absolute rotations cancel algebraically, leaving dependence on the relative angle `n - m`. RoPE modifies the query-key attention score; it does not make the whole transformer a complex-valued network.
 
 | Operation | Algebraic Form | Geometric Meaning |
 |-----------|---------------|-------------------|
@@ -295,6 +309,8 @@ class Complex:
 
     def __truediv__(self, other):
         denom = other.real ** 2 + other.imag ** 2
+        if denom == 0:
+            raise ZeroDivisionError("division by zero complex number")
         r = (self.real * other.real + self.imag * other.imag) / denom
         i = (self.imag * other.real - self.real * other.imag) / denom
         return Complex(r, i)
@@ -369,7 +385,7 @@ def idft(spectrum):
     return result
 ```
 
-This gives you perfect reconstruction. Apply DFT, then IDFT, and you get back the original signal to machine precision. No information is lost.
+This gives reconstruction up to floating-point roundoff. Apply DFT, then the matching IDFT, and you get back the original signal to machine precision. The transform itself loses no information; discarding or modifying spectrum values can.
 
 ### Step 6: Roots of unity
 
@@ -380,9 +396,9 @@ def roots_of_unity(N):
 
 Verify two properties:
 - Every root has magnitude exactly 1.
-- The sum of all N roots is zero (they cancel out by symmetry).
+- For `N > 1`, the sum of all `N` roots is zero (they cancel out by symmetry).
 
-These properties are what make the DFT invertible. The roots of unity form an orthogonal basis for the frequency domain.
+More precisely, the `N` sampled sequences `phi_k[n] = e^(2*pi*i*k*n/N)` are mutually orthogonal under the complex inner product: the sum of `conjugate(phi_k[n]) * phi_l[n]` over `n` is `N` when `k = l` and `0` otherwise. That orthogonality is what makes them a basis and yields the inverse DFT. The `N` root points alone are not vectors in an `N`-dimensional basis.
 
 ## Use It
 
@@ -413,7 +429,8 @@ print(np.conj(z))
 print(np.real(z))
 print(np.imag(z))
 
-signal = np.sin(2 * np.pi * 5 * np.linspace(0, 1, 128))
+samples = np.arange(128)
+signal = np.sin(2 * np.pi * 5 * samples / 128)
 spectrum = np.fft.fft(signal)
 freqs = np.fft.fftfreq(128, d=1/128)
 ```
@@ -428,7 +445,7 @@ Run `code/complex_numbers.py` to generate `outputs/skill-complex-arithmetic.md`.
 
 2. **Rotation sequence.** Start with the point (1, 0). Multiply by e^(i*pi/6) twelve times. Verify that you return to (1, 0) after 12 multiplications. Print the coordinates at each step and confirm they trace a regular 12-gon.
 
-3. **DFT of a known signal.** Create a signal that is the sum of sin(2*pi*3*t) and 0.5*sin(2*pi*7*t) sampled at 32 points. Run your DFT. Verify that the magnitude spectrum has peaks at frequencies 3 and 7, with the peak at 7 being half the height of the peak at 3.
+3. **DFT of a known signal.** For `n = 0, ..., 31`, create `x[n] = sin(2*pi*3*n/32) + 0.5*sin(2*pi*7*n/32)`. Run your DFT. Verify peaks at bins `3` and `7` and their conjugate-symmetric mirrors `29` and `25`. With this lesson's unnormalized forward DFT, the magnitudes are `N*A/2`: the bin-7 peak is half the bin-3 peak.
 
 4. **Roots of unity visualization.** Compute the 8th roots of unity. Verify that they sum to zero. Verify that multiplying any root by the primitive root e^(2*pi*i/8) gives the next root.
 
@@ -439,17 +456,17 @@ Run `code/complex_numbers.py` to generate `outputs/skill-complex-arithmetic.md`.
 | Term | What it means |
 |------|---------------|
 | Complex number | A number a + bi where a is the real part, b is the imaginary part, and i^2 = -1 |
-| Imaginary unit | The number i, defined by i^2 = -1. Not imaginary in the philosophical sense -- it is a rotation operator |
+| Imaginary unit | The number i, defined by i^2 = -1; multiplication by i acts as a 90-degree rotation in the complex plane |
 | Complex plane | The 2D plane where the x-axis is real and the y-axis is imaginary. Also called the Argand plane |
-| Magnitude (modulus) | The distance from the origin: sqrt(a^2 + b^2). Written as \|z\| |
-| Phase (argument) | The angle from the positive real axis: atan2(b, a). Written as arg(z) |
+| Magnitude (modulus) | The distance from the origin: sqrt(a^2 + b^2). Written as &#124;z&#124; in math and `abs(z)` in code |
+| Phase (argument) | An angle from the positive real axis, defined modulo `2*pi`; `atan2(b, a)` selects a principal value. Written as arg(z) |
 | Conjugate | The mirror image across the real axis: conjugate of a + bi is a - bi |
 | Polar form | Expressing z as r * e^(i*theta) instead of a + bi. Makes multiplication easy |
 | Euler's formula | e^(i*theta) = cos(theta) + i*sin(theta). Connects exponentials to trigonometry |
 | Phasor | A rotating complex number e^(i*omega*t) representing a sinusoidal signal |
 | Roots of unity | The N complex numbers e^(2*pi*i*k/N) for k = 0 to N-1. N equally spaced points on the unit circle |
 | DFT | Discrete Fourier Transform. Decomposes a signal into complex sinusoidal components using roots of unity |
-| RoPE | Rotary Position Embedding. Uses complex multiplication to encode relative position in transformer attention |
+| RoPE | Rotary Position Embedding. Applies pairwise 2D rotations (equivalently, complex multiplication) so query-key scores depend on relative position |
 
 ## Further Reading
 

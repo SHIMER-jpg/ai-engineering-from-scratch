@@ -16,9 +16,9 @@
 
 ## The Problem
 
-Lesson 08 taught you gradient descent, momentum, and Adam. Those optimizers walk downhill on any surface. But they come with no guarantees. Gradient descent on a non-convex landscape might land in a bad local minimum, get stuck on a saddle point, or oscillate forever. You used it anyway because neural networks are non-convex and there is no alternative.
+Lesson 08 taught you gradient descent, momentum, and Adam. Those optimizers can be applied to many surfaces, but non-convex problems do not inherit the global guarantees developed in this lesson. An iterate can enter a poor basin, linger near a saddle or plateau, or fail to converge if its step sizes are unsuitable. First-order stochastic methods remain practical workhorses because global optimization and full second-order methods are generally infeasible at neural-network scale.
 
-But many problems in machine learning are convex. Linear regression, logistic regression, SVMs, LASSO, ridge regression. For these, something stronger exists: optimization with mathematical guarantees. A convex problem has exactly one valley. Any algorithm that walks downhill will reach the global minimum. No restarts needed. No learning rate schedules. No prayer.
+But many problems in machine learning are convex *with respect to their trainable parameters*: ordinary linear and logistic regression, common SVM formulations, LASSO, and ridge regression. For these, something stronger exists: every local minimum is global. That property does not mean every optimizer automatically converges, nor that the minimizer is unique; convergence still depends on the algorithm, step sizes, smoothness, and whether the objective has flat directions.
 
 Understanding convexity does three things. First, it tells you when your problem is easy (convex) versus hard (non-convex). Second, it gives you faster tools like Newton's method for convex problems. Third, it explains concepts that appear throughout ML: regularization as a constraint, duality in SVMs, and why deep learning works despite violating every nice property convexity gives you.
 
@@ -27,6 +27,8 @@ Understanding convexity does three things. First, it tells you when your problem
 ### Convex sets
 
 A set S is convex if for any two points in S, the line segment between them also lies entirely in S.
+
+The expression `t*x + (1-t)*y` is a **convex combination** of `x` and `y`: the non-negative weights `t` and `1-t` add to 1, so as `t` moves from 0 to 1 the point travels along the segment from `y` to `x`. More generally, a convex combination is `sum(a_i*x_i)` with every `a_i >= 0` and `sum(a_i) = 1`.
 
 | Convex sets | Not convex |
 |---|---|
@@ -51,7 +53,7 @@ Examples of non-convex sets:
 
 A function f is convex if its domain is a convex set and for any two points x, y in its domain and any t in [0, 1]:
 
-```
+```text
 f(tx + (1-t)y) <= t*f(x) + (1-t)*f(y)
 ```
 
@@ -75,13 +77,13 @@ Common convex functions:
 
 Three practical tests, from easiest to most rigorous.
 
-**Test 1: Second derivative test (1D).** If f''(x) >= 0 for all x, then f is convex.
+**Test 1: Second derivative test (1D).** If `f` is twice differentiable on an interval and `f''(x) >= 0` throughout that interval, then `f` is convex there. For a twice-differentiable convex function, the same condition is also necessary.
 
 - f(x) = x^2: f''(x) = 2 >= 0. Convex.
 - f(x) = x^3: f''(x) = 6x. Negative for x < 0. Not convex.
 - f(x) = e^x: f''(x) = e^x > 0. Convex.
 
-**Test 2: Hessian test (multivariate).** If the Hessian matrix H(x) is positive semidefinite for all x, then f is convex. The Hessian is the matrix of second partial derivatives.
+**Test 2: Hessian test (multivariate).** If `f` is twice differentiable on an open convex domain, then `f` is convex exactly when its Hessian `H(x)` is positive semidefinite at every point in that domain. Checking one point only describes local curvature; it does not prove global convexity. For nonsmooth functions such as `abs(x)` or ReLU, use the definition or first-order/subgradient tests instead.
 
 **Test 3: Definition test.** Check the inequality f(tx + (1-t)y) <= t*f(x) + (1-t)*f(y) directly. Useful for functions where derivatives are hard to compute.
 
@@ -91,13 +93,13 @@ The central theorem of convex optimization:
 
 **For a convex function, every local minimum is a global minimum.**
 
-This means gradient descent cannot get trapped. Any downhill path leads to the same answer. The algorithm is guaranteed to converge to the optimal solution.
+This rules out a bad local minimum. It does **not** say every downhill method converges: gradient descent still needs appropriate step sizes and regularity assumptions. A convex function may also have a flat set of global minimizers. A **strictly** convex objective has at most one minimizer; strong convexity gives an even stronger curvature bound and useful convergence rates.
 
 ```mermaid
 graph LR
     subgraph "Convex: ONE answer"
         direction TB
-        C1["Loss surface has a single valley"] --> C2["Gradient descent ALWAYS finds the global minimum"]
+        C1["Every local minimum is global"] --> C2["Suitable algorithms can have global guarantees"]
     end
     subgraph "Non-convex: MANY traps"
         direction TB
@@ -108,36 +110,36 @@ graph LR
 
 Consequences:
 - No need for random restarts
-- No need for sophisticated learning rate schedules
+- Convergence rates can be proved under explicit smoothness and step-size assumptions
 - Convergence proofs are possible (rate depends on function properties)
-- The solution is unique (up to flat regions)
+- The solution is unique only under stricter conditions, such as strict or strong convexity
 
 ### Convex vs non-convex in ML
 
 | Problem | Convex? | Why |
 |---------|---------|-----|
-| Linear regression (MSE) | Yes | Loss is quadratic in weights |
-| Logistic regression | Yes | Log-loss is convex in weights |
-| SVM (hinge loss) | Yes | Maximum of linear functions |
+| Linear regression (MSE) | Yes | Loss is quadratic in the linear model's weights |
+| Logistic regression | Yes | Negative log-likelihood is convex in linear logits/weights |
+| Linear/kernel SVM training | Yes | Hinge loss plus a convex regularizer yields a convex program |
 | LASSO (L1 regression) | Yes | Sum of convex functions is convex |
 | Ridge regression (L2) | Yes | Quadratic + quadratic = convex |
-| Neural network (any loss) | No | Nonlinear activations create non-convex landscape |
+| Typical multilayer neural network training | Usually no | Composed trainable layers make the objective non-convex in all weights jointly |
 | k-means clustering | No | Discrete assignment step |
 | Matrix factorization | No | Product of unknowns |
 
-Linear models with convex losses are convex. The moment you add hidden layers with nonlinear activations, convexity breaks.
+Convexity is always relative to the variables being optimized. A loss may be convex in the final linear layer while earlier layers are frozen, yet non-convex when all layers train jointly. Architecture, loss, regularizer, and parameterization all matter.
 
 ### The Hessian matrix
 
 The Hessian H of a function f: R^n -> R is the n x n matrix of second partial derivatives.
 
-```
+```text
 H[i][j] = d^2 f / (dx_i dx_j)
 ```
 
 For f(x, y) = x^2 + 3xy + y^2:
 
-```
+```text
 df/dx = 2x + 3y       d^2f/dx^2 = 2      d^2f/dxdy = 3
 df/dy = 3x + 2y       d^2f/dydx = 3      d^2f/dy^2 = 2
 
@@ -145,19 +147,19 @@ H = [ 2  3 ]
     [ 3  2 ]
 ```
 
-The Hessian tells you about curvature:
-- Eigenvalues all positive: the function curves upward in every direction (convex at that point)
-- Eigenvalues all negative: curves downward in every direction (concave, a local max)
-- Mixed signs: saddle point (curves up in some directions, down in others)
-- Zero eigenvalue: flat in that direction (degenerate)
+For this example the eigenvalues are `5` and `-1`, so one direction curves upward and another downward: the surface is a saddle, not convex. More generally, at a stationary point:
+- Eigenvalues all positive: a strict local minimum
+- Eigenvalues all negative: a strict local maximum
+- Mixed signs: a saddle point
+- Zero eigenvalues: the second-order test is inconclusive in those directions; higher-order behavior may still curve or be flat
 
-For convexity, the Hessian must be positive semidefinite (all eigenvalues >= 0) everywhere, not just at one point.
+For a twice-differentiable function on an open convex domain, global convexity requires the Hessian to be positive semidefinite (all eigenvalues `>= 0`) everywhere, not just at one point.
 
 ### Newton's method
 
 Gradient descent uses first-order information (the gradient). Newton's method uses second-order information (the Hessian). It fits a quadratic approximation at the current point and jumps directly to the minimum of that quadratic.
 
-```
+```text
 Update rule:
   x_new = x - H^(-1) * gradient
 
@@ -165,7 +167,7 @@ Compare to gradient descent:
   x_new = x - lr * gradient
 ```
 
-Newton's method replaces the scalar learning rate with the inverse Hessian. This automatically adjusts the step size and direction based on local curvature.
+Newton's method replaces the scalar learning rate with a curvature-aware direction. In practice, solve the linear system `H p = gradient` and set `x_new = x - p`; explicitly forming `H^(-1)` is slower and less numerically stable. Far from a solution, or when `H` is indefinite or singular, a full Newton step can increase the objective or be undefined. **Damped Newton** uses `x_new = x - alpha*p` with a line search or trust region to choose `alpha` and obtain safer global progress.
 
 ```mermaid
 graph TD
@@ -185,14 +187,15 @@ graph TD
 ```
 
 Advantages:
-- Quadratic convergence near the minimum (error squares each step)
-- No learning rate to tune
-- Scale-invariant (works regardless of how you parameterize the problem)
+- Quadratic local convergence when the Hessian is nonsingular and sufficiently smooth and the starting point is close enough
+- Curvature-aware directions that can handle elongated valleys efficiently
+- Invariance to invertible affine changes of coordinates for the ideal full-step method
 
 Disadvantages:
 - Computing the Hessian costs O(n^2) memory and O(n^3) to invert
 - For a neural network with 1 million weights, that is 10^12 entries and 10^18 operations
 - Not practical for deep learning
+- Usually needs damping, a line search, or a trust region away from the solution
 
 ### Constrained optimization
 
@@ -200,6 +203,8 @@ Unconstrained optimization: minimize f(x) over all x.
 Constrained optimization: minimize f(x) subject to constraints.
 
 Real problems have constraints. You want to minimize cost but your budget is limited. You want to minimize error but your model complexity is bounded.
+
+The **feasible set** is the set of points satisfying every constraint. A constrained optimum must be feasible; if the feasible set is empty, the problem has no solution. A convex optimization problem minimizes a convex objective over a convex feasible set—for example, convex inequality constraints `g_i(x) <= 0` together with affine equality constraints `h_j(x) = 0`.
 
 ```mermaid
 graph LR
@@ -214,24 +219,26 @@ graph LR
 
 ### Lagrange multipliers
 
-The method of Lagrange multipliers converts a constrained problem into an unconstrained one.
+The method of Lagrange multipliers combines the objective and constraints into a function whose stationarity equations encode a constrained candidate. It does not mean that one simply minimizes the Lagrangian jointly over both `x` and the multiplier.
 
 Problem: minimize f(x) subject to g(x) = 0.
 
-Solution: introduce a new variable (the Lagrange multiplier lambda) and solve the unconstrained problem:
+Introduce a new variable (the Lagrange multiplier `lambda`) and form:
 
-```
+```text
 L(x, lambda) = f(x) + lambda * g(x)
 ```
 
+Using `f - lambda*g` is equally valid for an equality constraint; it only flips the sign of `lambda`. For inequalities, the sign convention and inequality direction must be paired consistently: with `g(x) <= 0` in a minimization problem, use `L = f + lambda*g` and require `lambda >= 0`.
+
 At the solution, the gradient of L is zero:
 
-```
+```text
 dL/dx = df/dx + lambda * dg/dx = 0
 dL/dlambda = g(x) = 0
 ```
 
-Geometric intuition: at the constrained minimum, the gradient of f must be parallel to the gradient of the constraint g. If they were not parallel, you could move along the constraint surface and reduce f further.
+Geometric intuition: at a regular constrained minimum, where `grad g` is nonzero, the gradient of `f` must be parallel to the gradient of the constraint `g`. If it had a component tangent to the constraint surface, you could move feasibly and reduce `f` further. These equations produce candidates that must still be checked for feasibility and optimality.
 
 ```mermaid
 graph LR
@@ -242,7 +249,7 @@ graph LR
 
 Example: minimize f(x,y) = x^2 + y^2 subject to x + y = 1.
 
-```
+```text
 L = x^2 + y^2 + lambda(x + y - 1)
 
 dL/dx = 2x + lambda = 0  =>  x = -lambda/2
@@ -261,26 +268,28 @@ The Karush-Kuhn-Tucker conditions extend Lagrange multipliers to inequality cons
 
 Problem: minimize f(x) subject to g_i(x) <= 0 for i = 1, ..., m.
 
-The KKT conditions (necessary for optimality):
+Using `L = f + sum(lambda_i*g_i)` for inequalities, the KKT conditions are:
 
-```
+```text
 1. Stationarity:    df/dx + sum(lambda_i * dg_i/dx) = 0
 2. Primal feasibility:  g_i(x) <= 0  for all i
 3. Dual feasibility:    lambda_i >= 0  for all i
 4. Complementary slackness:  lambda_i * g_i(x) = 0  for all i
 ```
 
-Complementary slackness is the key insight: either the constraint is active (g_i = 0, the solution sits on the boundary) or the multiplier is zero (the constraint does not matter). A constraint that does not affect the solution has lambda = 0.
+Equality constraints `h_j(x) = 0` add terms `nu_j*h_j(x)` to the Lagrangian; their multipliers `nu_j` have no sign restriction. KKT conditions are necessary for a local optimum only under a **constraint qualification** (a regularity condition on the active constraints). For a differentiable convex problem, KKT conditions are sufficient for global optimality; under a condition such as Slater's condition, an optimum also satisfies them.
 
-KKT conditions are central to SVMs. The support vectors are the data points where the constraint is active (lambda > 0). All other data points have lambda = 0 and do not affect the decision boundary.
+Complementary slackness is the key insight: if `g_i(x) < 0`, then `lambda_i = 0`; if `lambda_i > 0`, then `g_i(x) = 0`. An active constraint may still have a zero multiplier, so “active” and “positive multiplier” are not exact synonyms.
+
+KKT conditions are central to SVMs. Training points with positive dual coefficients are support vectors and contribute to the decision function. In a soft-margin SVM, KKT conditions also distinguish points outside the margin, on the margin, and inside or violating it; merely lying on an active inequality is not by itself enough to conclude that its coefficient is positive.
 
 ### Regularization as constrained optimization
 
-L1 and L2 regularization are not arbitrary tricks. They are constrained optimization problems in disguise.
+L1 and L2 penalties can often be interpreted through equivalent constrained problems. Under convexity and regularity assumptions, a penalty strength `lambda` corresponds to some constraint radius `t` (and conversely for solutions on the relevant trade-off frontier). The numerical values of `lambda` and `t` are not equal, and the correspondence need not be one-to-one when solutions are non-unique or a constraint is inactive.
 
 **L2 regularization (Ridge):**
 
-```
+```text
 minimize  Loss(w)  subject to  ||w||^2 <= t
 
 Equivalent unconstrained form:
@@ -291,7 +300,7 @@ The constraint ||w||^2 <= t defines a ball (circle in 2D, sphere in 3D). The sol
 
 **L1 regularization (LASSO):**
 
-```
+```text
 minimize  Loss(w)  subject to  ||w||_1 <= t
 
 Equivalent unconstrained form:
@@ -307,30 +316,32 @@ The constraint ||w||_1 <= t defines a diamond (rotated square in 2D).
 | **Solution behavior** | Weights are small but nonzero | Some weights are exactly zero (sparse) |
 | **Result** | Weight shrinkage | Feature selection |
 
-This explains why L1 produces sparse models (feature selection) while L2 only shrinks weights. The diamond has corners aligned with axes. Loss contours are more likely to touch a corner, setting one or more weights exactly to zero.
+This geometry explains why L1 **tends** to produce sparse models while L2 tends to shrink weights smoothly. Exact sparsity also depends on the loss, data, and penalty strength; it is not guaranteed in every problem.
 
 ### Duality
 
-Every constrained optimization problem (the primal) has a companion problem (the dual). For convex problems, the primal and dual have the same optimal value. This is strong duality.
+Every optimization problem for which a Lagrangian is formed has a companion dual. **Weak duality** always says that every dual-feasible value is a lower bound on the primal optimum for this minimization convention. Equality of optimal values is **strong duality**; convexity alone is not enough, but convex problems satisfying a regularity condition such as Slater's condition commonly have it.
 
 The Lagrangian dual function:
 
-```
+```text
 Primal: minimize f(x) subject to g(x) <= 0
 Lagrangian: L(x, lambda) = f(x) + lambda * g(x)
-Dual function: d(lambda) = min_x L(x, lambda)
+Dual function: d(lambda) = inf_x L(x, lambda)
 Dual problem: maximize d(lambda) subject to lambda >= 0
 ```
+
+The `inf` matters: for some multipliers the Lagrangian has no attained minimum, but its greatest lower bound still defines the dual function. Equality constraints would add unrestricted multipliers.
 
 Why duality matters:
 - The dual problem is sometimes easier to solve than the primal
 - SVMs are solved in their dual form, where the problem depends on dot products between data points (enabling the kernel trick)
 - The dual provides a lower bound on the primal optimum, useful for checking solution quality
 
-For SVMs specifically:
+For a hard-margin SVM specifically:
 
-```
-Primal: find w, b that maximize the margin 2/||w|| subject to
+```text
+Primal: minimize 0.5*||w||^2 subject to
         y_i(w^T x_i + b) >= 1 for all i
 
 Dual:   maximize sum(alpha_i) - 0.5 * sum_ij(alpha_i * alpha_j * y_i * y_j * x_i^T x_j)
@@ -342,36 +353,36 @@ Replace x_i^T x_j with K(x_i, x_j) to get the kernel trick.
 
 ### Why deep learning works despite non-convexity
 
-Neural network loss functions are wildly non-convex. By every classical measure, optimizing them should fail. Yet stochastic gradient descent finds good solutions reliably. Several factors explain this.
+Neural network loss functions are generally non-convex, so convex guarantees do not apply. Nevertheless, stochastic gradient methods often find useful solutions. There is no single complete explanation; the following are useful empirical and theoretical clues, not universal laws.
 
-**Most local minima are good enough.** In high-dimensional spaces, random critical points (where the gradient is zero) are overwhelmingly saddle points, not local minima. The few local minima that exist tend to have loss values close to the global minimum. Getting trapped in a terrible local minimum is extremely unlikely when the parameter space has millions of dimensions.
+**Many discovered minima are good enough.** In sufficiently overparameterized models, many parameter settings can achieve low training loss, and empirical mode-connectivity results often reveal low-loss paths between trained solutions. Bad local minima can still exist, and good training loss does not guarantee good generalization.
 
-**Saddle points, not local minima, are the real obstacle.** In a function with n parameters, a saddle point has a mix of positive and negative curvature directions. For a random critical point in high dimensions, the probability of all n eigenvalues being positive (local minimum) is roughly 2^(-n). Almost all critical points are saddle points. SGD's noise helps escape them.
+**Saddle points can be an important obstacle.** A saddle point has both rising and falling curvature directions. High dimension creates many opportunities for negative curvature, but Hessian eigenvalue signs are not independent random coin flips, so the often-quoted `2^(-n)` argument is not a general probability law. Stochastic gradients can help leave some saddle regions, though plateaus and ill-conditioning can also slow training.
 
-**Overparameterization smooths the landscape.** Networks with more parameters than training examples have smoother, more connected loss surfaces. Wider networks have fewer bad local minima. This is counterintuitive but empirically consistent.
+**Overparameterization changes the landscape.** Extra parameters can create many low-loss solutions and connected valleys, and some wide-network regimes have stronger optimization theory. It does not automatically make every landscape smooth or eliminate bad behavior.
 
 **Loss landscape structure:**
 
 | Property | Low-dimensional space | High-dimensional space |
 |---|---|---|
 | **Landscape** | Many isolated peaks and valleys | Smoothly connected valleys |
-| **Minima** | Many isolated local minima | Few bad local minima; most are near-optimal |
-| **Navigation** | Hard to find global minimum | Many paths lead to good solutions |
-| **Critical points** | Mix of local minima and saddle points | Overwhelmingly saddle points, not local minima |
+| **Minima** | Easy to visualize as isolated basins | May form broad or connected low-loss regions |
+| **Navigation** | Geometry can be inspected directly | Many descent directions may exist, but guarantees remain limited |
+| **Critical points** | Mix of minima, maxima, and saddles | Saddles and near-flat directions are common in many models |
 
-**Stochastic noise acts as implicit regularization.** Mini-batch SGD adds noise that prevents settling into sharp minima. Sharp minima overfit; flat minima generalize. The noise biases optimization toward flat regions of the loss landscape.
+**Stochastic noise can act as implicit regularization.** Mini-batch SGD adds structured noise and may bias training toward some regions of parameter space. “Flatness” depends on parameterization, and sharp minima do not universally imply poor generalization, so this is a useful heuristic rather than a theorem.
 
 ### Second-order methods in practice
 
 Pure Newton's method is impractical for large models. Several approximations make second-order information usable.
 
-**L-BFGS (Limited-memory BFGS):** Approximates the inverse Hessian using the last m gradient differences. Requires O(mn) memory instead of O(n^2). Works well for problems with up to ~10,000 parameters. Used in classical ML (logistic regression, CRFs) but not deep learning.
+**L-BFGS (Limited-memory BFGS):** Builds an implicit inverse-Hessian approximation from the last `m` steps and gradient differences. It requires `O(mn)` memory instead of `O(n^2)`. It is common in smooth classical ML and is occasionally used for smaller full-batch neural-network problems, though stochastic first-order methods dominate large-scale deep learning.
 
-**Natural gradient:** Uses the Fisher information matrix (expected Hessian of the log-likelihood) instead of the standard Hessian. This accounts for the geometry of probability distributions. K-FAC (Kronecker-Factored Approximate Curvature) approximates the Fisher matrix as a Kronecker product, making it practical for neural networks.
+**Natural gradient:** Uses the Fisher information matrix as a metric on a model's probability distributions. Under standard likelihood regularity conditions, the Fisher is related to the expected negative Hessian of the log-likelihood, but it is not simply the Hessian of an arbitrary training loss. K-FAC approximates layerwise Fisher or generalized Gauss-Newton blocks with Kronecker factors.
 
-**Hessian-free optimization:** Uses conjugate gradient to solve Hx = g without ever forming H. Only requires Hessian-vector products, which can be computed in O(n) time via automatic differentiation.
+**Hessian-free optimization:** Uses an iterative linear solver such as conjugate gradient to approximately solve a curvature system without forming the Hessian. It needs Hessian-vector products, whose cost is typically a small multiple of a gradient evaluation, rather than an `O(n^2)` stored matrix.
 
-**Diagonal approximations:** Adam's second moment is a diagonal approximation of the Hessian's diagonal. AdaHessian extends this by using actual Hessian diagonal elements via Hutchinson's estimator.
+**Diagonal curvature approximations:** Adam tracks an exponential average of squared gradients. This is a diagonal adaptive preconditioner, **not** generally the Hessian diagonal. Methods such as AdaHessian instead estimate Hessian-diagonal information with Hessian-vector products and stochastic estimators.
 
 | Method | Memory | Per-step cost | When to use |
 |--------|--------|--------------|-------------|
@@ -379,7 +390,7 @@ Pure Newton's method is impractical for large models. Several approximations mak
 | Newton's method | O(n^2) | O(n^3) | Small convex problems |
 | L-BFGS | O(mn) | O(mn) | Medium convex problems |
 | Adam | O(n) | O(n) | Deep learning default |
-| K-FAC | O(n) | O(n) per layer | Research, large-batch training |
+| K-FAC | Structured, model-dependent | More than a gradient step; avoids a full dense Hessian | Research, selected large-batch settings |
 
 ```figure
 convex-vs-nonconvex
@@ -389,7 +400,7 @@ convex-vs-nonconvex
 
 ### Step 1: Convexity checker
 
-Build a function that tests convexity empirically by sampling points and checking the definition.
+Build a function that searches empirically for violations of convexity by sampling points and checking the definition. Finding a violation disproves convexity on the sampled domain; finding none is evidence, not a proof over infinitely many points.
 
 ```python
 import random
@@ -412,6 +423,8 @@ def check_convexity(f, dim, bounds=(-5, 5), samples=1000):
 ### Step 2: Newton's method for 2D
 
 Implement Newton's method using an explicit Hessian. Compare convergence speed against gradient descent.
+
+This intentionally small implementation uses full, undamped steps and a hand-written `2 x 2` inverse. Use it only where the Hessian remains nonsingular and positive definite. A production solver would solve a linear system and add a line search or trust region.
 
 ```python
 def newtons_method(f, grad_f, hessian_f, x0, steps=50, tol=1e-12):
@@ -440,7 +453,7 @@ def newtons_method(f, grad_f, hessian_f, x0, steps=50, tol=1e-12):
 
 ### Step 3: Lagrange multiplier solver
 
-Solve constrained optimization using gradient descent on the Lagrangian.
+Explore an equality-constrained problem with simultaneous descent in `x` and ascent in `lambda`. The Lagrangian is a saddle problem—minimize over `x`, maximize over `lambda`—so this simple primal-dual iteration is illustrative, not a general-purpose solver and may oscillate or diverge without suitable step sizes and problem structure.
 
 ```python
 def lagrange_solve(f_grad, g_val, g_grad, x0, lr=0.01,
@@ -483,36 +496,45 @@ Newton's method will converge in 1 step (it is exact for quadratics). Gradient d
 Convexity analysis applies directly when choosing ML models and solvers.
 
 For convex problems (logistic regression, SVMs, LASSO):
-- Use dedicated solvers (liblinear, CVXPY, scipy.optimize.minimize with method='L-BFGS-B')
-- Expect a unique global solution
-- Second-order methods are practical and fast
+- Use a solver designed for the objective and constraints, or the scratch routines from this lesson for small educational problems
+- Expect global optimality guarantees when the solver assumptions hold; uniqueness requires stricter conditions
+- Second-order or quasi-Newton methods can be practical for small and medium smooth problems
 
 For non-convex problems (neural networks):
 - Use first-order methods (SGD, Adam)
 - Accept that the solution depends on initialization and randomness
 - Use overparameterization, noise, and learning rate schedules as implicit regularization
-- Do not waste time searching for the global minimum. A good local minimum is sufficient.
+- Evaluate solutions by training stability and held-out performance rather than assuming the global training minimum is necessary or sufficient.
 
 ```python
-from scipy.optimize import minimize
+import numpy as np
 
-result = minimize(
-    fun=lambda w: sum((y - X @ w) ** 2) + 0.1 * sum(w ** 2),
-    x0=np.zeros(d),
-    method='L-BFGS-B',
-    jac=lambda w: -2 * X.T @ (y - X @ w) + 0.2 * w,
-)
+def fit_ridge(X, y, penalty=0.1):
+    """Minimize ||y - Xw||^2 + penalty*||w||^2."""
+    n_features = X.shape[1]
+    system = X.T @ X + penalty * np.eye(n_features)
+    return np.linalg.solve(system, X.T @ y)
+
+w = fit_ridge(X, y)
 ```
+
+Ridge has a closed-form linear-system solution, so no generic optimizer is needed here. With `penalty > 0`, the system matrix is positive definite and the minimizer is unique.
 
 For SVMs, the dual formulation lets you use the kernel trick:
 
 ```python
-from sklearn.svm import SVC
+import numpy as np
 
-svm = SVC(kernel='rbf', C=1.0)
-svm.fit(X_train, y_train)
-print(f"Support vectors: {svm.n_support_}")
+def rbf_kernel_matrix(X, gamma=1.0):
+    differences = X[:, None, :] - X[None, :, :]
+    squared_distances = np.sum(differences ** 2, axis=2)
+    return np.exp(-gamma * squared_distances)
+
+K = rbf_kernel_matrix(X_train)
+# A dual SVM solver uses K[i, j] wherever the linear dual used x_i^T x_j.
 ```
+
+This builds the Gram matrix used by the dual; it does not by itself solve the constrained dual problem. Once a solver finds coefficients `alpha`, entries with `alpha_i > 0` identify the support vectors (up to numerical tolerance).
 
 ## Exercises
 
@@ -531,21 +553,21 @@ print(f"Support vectors: {svm.n_support_}")
 | Term | What it means |
 |------|---------------|
 | Convex set | A set where the line segment between any two points in the set stays inside the set |
-| Convex function | A function where the line between any two points on its graph lies above or on the graph. Equivalently, Hessian is positive semidefinite everywhere |
+| Convex function | A function on a convex domain whose graph lies below every chord. For a twice-differentiable function on an open convex domain, this is equivalent to a positive-semidefinite Hessian everywhere |
 | Local minimum | A point lower than all nearby points. For convex functions, every local minimum is the global minimum |
 | Global minimum | The lowest point of a function over its entire domain |
 | Hessian matrix | The matrix of all second partial derivatives. Encodes curvature information |
-| Positive semidefinite | A matrix whose eigenvalues are all non-negative. The multidimensional analogue of "second derivative >= 0" |
-| Condition number | Ratio of largest to smallest eigenvalue of the Hessian. High condition number means elongated valleys and slow gradient descent |
-| Newton's method | Second-order optimizer that uses the inverse Hessian to determine step direction and size. Quadratic convergence near the minimum |
-| Lagrange multiplier | A variable introduced to convert a constrained optimization problem into an unconstrained one |
-| KKT conditions | Necessary conditions for optimality with inequality constraints. Generalize Lagrange multipliers |
-| Complementary slackness | At the solution, either a constraint is active or its multiplier is zero. Never both nonzero |
-| Duality | Every constrained problem has a companion dual problem. For convex problems, both have the same optimal value |
+| Positive semidefinite | A symmetric matrix `H` with `v^T H v >= 0` for every vector `v`; equivalently, all its eigenvalues are non-negative |
+| Condition number | For a positive-definite Hessian, the ratio of largest to smallest eigenvalue. A high ratio means uneven curvature and can slow gradient descent |
+| Newton's method | Second-order optimizer that solves a Hessian system for a curvature-aware step. Quadratic convergence is local and requires regularity assumptions |
+| Lagrange multiplier | A variable that weights a constraint in the Lagrangian and exposes constrained stationarity or sensitivity |
+| KKT conditions | Stationarity, feasibility, and complementarity conditions. They require a constraint qualification to be necessary and convexity assumptions to certify a global optimum |
+| Complementary slackness | For `g_i(x) <= 0`, `lambda_i*g_i(x) = 0`: a slack constraint has zero multiplier, and a positive multiplier implies an active constraint |
+| Duality | The dual maximizes lower bounds on a minimization primal. Weak duality always holds; strong duality needs additional conditions |
 | Strong duality | Primal and dual optimal values are equal. Holds for convex problems satisfying Slater's condition |
 | L-BFGS | Approximate second-order method that stores the last m gradient differences instead of the full Hessian |
 | Saddle point | A point where the gradient is zero but it is a minimum in some directions and a maximum in others |
-| Overparameterization | Using more parameters than training examples. Smooths the loss landscape and reduces bad local minima |
+| Overparameterization | Using more trainable parameters than are minimally needed, often creating many equivalent or low-loss solutions; it does not by itself guarantee easy optimization or generalization |
 
 ## Further Reading
 
